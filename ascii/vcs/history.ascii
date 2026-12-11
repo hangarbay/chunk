@@ -1,0 +1,46 @@
+module vcs.history
+
+use domain.types
+
+feature RevisionHistoryAndWorkspaceStatus
+  input: Text containing repository path, provider selection, revision/range filters, and output mode
+  output: Commit history, revision review, workspace status, and worktree metadata
+
+  architecture
+    User: requests history or status
+    VCS Provider: reads repository metadata
+    History Browser: presents revisions and ranges
+    Status View: presents working tree and worktrees
+    User requests metadata from VCS Provider
+    VCS Provider supplies History Browser and Status View
+
+  relationships none:
+    History and status are projections of provider metadata and do not own changesets.
+
+  MUST provide an interactive revision history browser for Git.
+  MUST expose selectable revisions and ranges through the ordinary multi-file review stream.
+  MUST support graph and compact one-line views when selected.
+  MUST allow selecting a revision for review and selecting a commit range.
+  MUST support compact and static history output.
+  MUST provide read-only workspace status, including sibling Git worktrees.
+  MUST display tracked, untracked, staged, renamed, conflicted, type-changed, submodule, and unavailable/error states when the provider exposes them.
+  MUST show tracked and untracked paths as separate groups and represent staged and unstaged state independently.
+  MUST avoid counting a destination path more than once when it has mixed staged and unstaged changes.
+  MUST display bounded rows initially for large path groups and provide a pointer- and keyboard-accessible expansion action.
+  MUST display branch, upstream, ahead/behind, detached-head, unborn-branch, and fetch metadata when available without performing a network fetch.
+  MUST permit opening a selected path, working-tree changes, staged changes, history, or sibling worktree review.
+  MUST preserve selection and scroll position across refreshes when the selected item remains present.
+  MUST support workspace status across multiple repositories and label every status item with its repository root.
+  MUST permit filtering and navigating status/history entries by repository in a multi-repository workspace.
+  MUST provide static status and a versioned JSON status format.
+  MUST NOT fetch, checkout, stage, or otherwise mutate the repository while displaying status or history.
+  SHOULD provide a graph view when provider history metadata supports it.
+  SHOULD support Jujutsu history, including non-colocated workspaces, and Sapling history when selected.
+
+  example status-json
+    JSON output requested => emit one versioned workspace snapshot and exit without starting interactive UI.
+
+  open questions
+    Define history pagination, graph semantics, date formatting, and range selection interaction.
+    Define exact JSON fields and compatibility/versioning policy.
+    Define how worktree status is presented for non-Git providers.

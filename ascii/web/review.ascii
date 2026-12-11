@@ -1,0 +1,51 @@
+module web.review
+
+use domain.types
+use review.session
+
+feature BrowserReview
+  input: Local review session, browser requests, and mouse-selected line ranges
+  output: Text containing rendered review, local annotations, or WebError
+
+  architecture
+    Terminal Session: owns loaded review
+    Local Web Server: exposes approved read-only review data
+    Browser Client: renders review and submits annotation intents
+    Annotation Store: records local notes
+    Terminal Session supplies data to Local Web Server
+    Local Web Server serves Browser Client
+    Browser Client submits notes to Annotation Store
+
+  relationships
+    BrowserReview has-a 1 Terminal Session; BrowserReview has-a 1 Browser Client; BrowserReview uses 1 Local Web Server.
+
+  MUST provide an optional local browser view of the active review session.
+  MUST allow mouse selection of a line range and creation of an annotation when annotation support is enabled.
+  MUST keep review data local unless an explicit remote integration is selected.
+  MUST bind only to a loopback address by default.
+  MUST show the user the listening address and a clear shutdown action.
+  MUST stop the server and release resources when the session ends.
+  MUST reject requests that reference files or lines outside the active changeset.
+  MUST define browser access controls before exposing a non-loopback listener.
+
+  sequence browser-note
+    +--------+       +-----------+       +---------------+
+    | Browser|       | Web Server|       | Review Session|
+    +---+----+       +-----+-----+       +------+--------+
+        |                  |                    |
+        | select range     |                    |
+        |----------------->|                    |
+        |                  | validate and store |
+        |                  |------------------->|
+        |                  | saved/error        |
+        |                  |<-------------------|
+        | result           |                    |
+        |<-----------------|                    |
+
+  example loopback-default
+    user starts browser review without bind override => server listens on loopback and displays its local URL.
+
+  open questions
+    Choose HTTP/WebSocket transport, authentication, session discovery, and permitted origins.
+    Decide whether web review may be started directly by commands, attached to an existing terminal session, or both.
+    Define browser feature parity, accessibility, and supported browsers.

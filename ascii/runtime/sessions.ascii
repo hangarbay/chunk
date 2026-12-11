@@ -1,0 +1,40 @@
+module runtime.sessions
+
+feature LiveSessionAndDaemon
+  input: Session registration, local client requests, and lifecycle commands
+  output: Text containing session metadata, review context, navigation results, reload results, or daemon status
+
+  architecture
+    TUI Session: owns one active review
+    Local Daemon: brokers registered sessions
+    Session Client: requests session data and actions
+    Credential Store: protects local control access
+    TUI Session registers with Local Daemon
+    Session Client authenticates through Credential Store
+    Local Daemon routes requests to TUI Session
+
+  relationships
+    Local Daemon has-a 0..* TUI Session; each TUI Session has-a 1 private credential.
+
+  MUST provide live session list and inspect operations when live-session integration is enabled.
+  MUST provide context and review export, with optional patch and notes only when explicitly requested.
+  MUST provide guarded session navigation to file, hunk, old-side line, new-side line, comment, and next/previous annotated locations.
+  MUST provide explicit session reload operations for supported review commands.
+  MUST allow session targeting by repository path or session identifier.
+  MUST support session inspection by active window/session path where the runtime exposes it.
+  MUST keep multiple active sessions for one repository distinguishable.
+  MUST report daemon/runtime version mismatch and require explicit confirmation before restarting a compatible service.
+  MUST return versioned structured responses and structured operation errors when JSON output is selected.
+  MUST bind the daemon to loopback by default.
+  MUST require explicit unsafe opt-in before non-loopback binding.
+  MUST authenticate control requests and protect session credentials from unrelated users.
+  MUST provide daemon status and controlled restart operations if daemon management is included.
+  MUST release session registrations and credentials when the owning session ends.
+
+  example unauthorized-request
+    request lacks a valid session credential => return authorization error and make no session change.
+
+  open questions
+    Decide daemon/session broker scope and which external agent protocols are compatibility goals.
+    Define transport, credential storage, message signing, port selection, and multi-user behavior.
+    Define reload source validation and whether a session can be controlled by more than one client.

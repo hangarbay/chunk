@@ -1,0 +1,60 @@
+module domain.types
+
+type FilePath = Text
+type Revision = Text
+type LineNumber = Integer greater than or equal to 1
+type Side = Old | New
+type ChangeKind = Added | Deleted | Modified | Renamed | Copied | TypeChanged
+type ValidationResult = Success | InvalidLineRange | UnknownFile
+
+type DiffLine = { old_number: ?LineNumber, new_number: ?LineNumber, kind: Text, content: Text }
+type DiffHunk = { old_start: Integer, old_count: Integer, new_start: Integer, new_count: Integer, lines: List<DiffLine> }
+type ReviewFile = { old_path: ?FilePath, new_path: ?FilePath, kind: ChangeKind, hunks: List<DiffHunk> }
+type Changeset = { id: Text, title: Text, files: List<ReviewFile> }
+type RepositoryRoot = Text
+type RepositoryReview = { repository_root: RepositoryRoot, changeset: Changeset }
+type WorkspaceReview = { root: Text, repositories: List<RepositoryReview> }
+type ReviewNote = { id: Text, repository_root: ?RepositoryRoot, file_path: FilePath, side: Side, start_line: LineNumber, end_line: LineNumber, body: Text, author: Text, reply_to: ?Text }
+type NoteThread = { root: ReviewNote, replies: List<ReviewNote> }
+type LineSelection = { file_path: FilePath, side: Side, start_line: LineNumber, end_line: LineNumber }
+
+enum LayoutMode
+  Auto
+  Split
+  Unified
+
+feature SharedReviewModel
+  input: List<Changeset> and List<ReviewNote>
+  output: Validated review-domain values and validation errors
+
+  architecture
+    Source Adapter: supplies parsed changeset
+    User Intent: supplies candidate review note
+    Review Model: validates and stores shared values
+    Source Adapter provides data to Review Model
+    User Intent provides note to Review Model
+    Review Model invokes Validation
+
+  relationships
+    Changeset has-a 1..* ReviewFile; ReviewFile has-a 0..* DiffHunk; DiffHunk has-a 0..* DiffLine.
+    ReviewNote references exactly one FilePath and an inclusive line range.
+
+  MUST preserve source file order and hunk line order.
+  MUST retain old and new line numbers independently; absent line numbers are represented as None.
+  MUST represent review comments independently of terminal rendering.
+  MUST reject notes with start_line greater than end_line.
+  MUST reject a note whose file path does not resolve within the active changeset.
+  MUST define whether notes refer to old-side or new-side lines through Side.
+  MUST NOT imply that a note mutates the file, commit, or remote review unless a separately approved publishing feature requires it.
+
+  operation ValidateNote(note: ReviewNote, changeset: Changeset) -> ValidationResult
+    MUST return success only when the path exists and line range is valid.
+    MUST return a named error without modifying either input when validation fails.
+
+  example invalid-note-range
+    note.start_line = 10, note.end_line = 9 => InvalidLineRange; model remains unchanged.
+
+  open questions
+    Define whether file path matching is case-sensitive and how renames map notes.
+    Define persistence and identity rules for comments, including whether notes can target unchanged context lines.
+    Define whether end_line is inclusive; this proposal assumes inclusive.

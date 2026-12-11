@@ -1,0 +1,118 @@
+module sources.loading
+
+use domain.types
+
+type SourceRequest = Text
+type SourceError = Text
+type SourceResult = { changeset: domain.types.Changeset }
+type WorkspaceSourceResult = { workspace: domain.types.WorkspaceReview }
+
+feature LoadReviewSources
+  input: SourceRequest
+  output: SourceResult, WorkspaceSourceResult, or SourceError
+
+  architecture
+    CLI/User: submits a source request
+    Source Router: selects an adapter
+    Source Adapter: reads files and VCS data
+    Changeset: normalized review input
+    Workspace Scanner: discovers child repositories when invoked above them
+    Repository Group: keeps each repository identity and changeset distinct
+    CLI/User requests data from Source Router
+    Source Router dispatches to Source Adapter
+    Source Adapter reads Git/Filesystem and returns Changeset
+    Workspace Scanner discovers repositories below the invocation root
+    Repository Group gathers each repository's changeset
+
+  relationships none:
+    Source adapters produce the shared domain Changeset; provider contracts are specified separately.
+
+  MUST support Git working-tree review, including untracked files when loaded directly by Chunk.
+  MUST in the backend-first milestone support Git working-tree diffs, staged or unstaged selection, pathspec filtering, patch stdin, bounded text output, and immediate-child repository aggregation without starting a TUI.
+  MUST explicitly report as deferred in that milestone revision and stash loading, two-file comparison, watch refresh, remote/Jujutsu/Sapling providers, browser review, and directory browsing; no other source modes are implied to be implemented.
+  MUST support two-file comparison and patch text from standard input.
+  MUST load Git working-tree changes, commits/revisions, stashes, and commit ranges.
+  MUST discover a repository rooted at the invocation directory and show that repository's Git diff when the directory is within one repository.
+  MUST discover immediate child directories containing repositories when the invocation directory is not itself within a repository.
+  MUST load a separate working-tree changeset for each discovered child repository and combine them into one multi-repository workspace review.
+  MUST load Git patch content for each changed tracked path and synthesize an added-file diff for untracked text files.
+  MUST preserve unified patch lines, hunk boundaries, old/new line numbers, and addition/deletion/context kinds in the review model.
+  MUST support staged and unstaged patch content independently while representing mixed file status once in the file list.
+  MUST preserve each repository root and identity on every file/change so identical relative paths in different repositories remain distinct.
+  MUST NOT recursively scan into a discovered repository to discover nested repositories unless the user explicitly enables nested repository discovery.
+  MUST exclude directories that are not repositories and report inaccessible child directories without aborting other repositories.
+  MUST allow users to select/filter repositories and files in the aggregate review.
+  MUST provide an explicit repository selection override for ambiguous roots and nested repositories.
+  MUST continue to return discovered repository roots when a repository has no changes, and the TUI MUST label changed-file rows with their repository identity.
+  MUST report repository discovery failures per path while continuing to scan other eligible child directories.
+  MUST support directory browsing and complete-file viewing inside or outside a repository.
+  MUST support pathspec filtering and explicit inclusion/exclusion of untracked files.
+  MUST support staged-versus-unstaged review selection.
+  MUST support explicit VCS selection and report unsupported/ambiguous repositories instead of silently falling back to another provider.
+  MUST support revision and path selection for history, revision review, and ranges.
+  MUST support GitHub pull requests, commits, and comparisons when network access and authorization permit.
+  MUST support Jujutsu and Sapling revision loading when their executables and workspace metadata are available.
+  MUST accept pager and difftool patch input from Git, Jujutsu, and Sapling.
+  MUST support local browser review inputs for every source advertised as browser-capable.
+  MUST distinguish missing input, invalid patch, unsupported source, invalid revision, binary input, oversized input, malformed provider output, and source execution failure.
+  MUST bound subprocess output and duration and support cancellation of active source reads.
+  MUST NOT mutate the working tree when loading or refreshing a review.
+  MUST support watch refresh for local review sources.
+  MUST coalesce filesystem event bursts, cancel obsolete reads, and prevent stale results from replacing newer review state.
+  MUST preserve selection, scroll position, notes, highlights, layout, and launch preferences across successful reloads when their anchors remain compatible.
+  MUST mark refresh-in-progress, stale, failed, and unavailable states distinctly.
+  MUST NOT start a watcher for static or redirected output.
+  MUST NOT perform network fetches as part of local status refresh.
+  MUST preserve a usable prior review if a refresh fails and report the refresh error.
+
+  sequence discover-multi-repository-workspace
+    +------+       +----------------+       +----------------+
+    | User |       | Workspace Scan |       | Git Provider   |
+    +--+---+       +-------+--------+       +-------+--------+
+       |                   |                        |
+       | invoke at parent  |                        |
+       |------------------>|                        |
+       |                   | discover child repos   |
+       |                   |----------------------->|
+       |                   | repository roots       |
+       |                   |<-----------------------|
+       |                   | load each working tree |
+       |                   |----------------------->|
+       |                   | per-repo changesets    |
+       |                   |<-----------------------|
+       | workspace review  |                        |
+       |<------------------|                        |
+
+  sequence load-working-tree
+    +------+       +---------------+
+    | User |       | Chunk Loader  |
+    +--+---+       +-------+-------+
+       |                   |
+       | diff              |
+       |------------------>| 
+       |                   | load working tree
+       |                   | refresh result
+       |                   | review session
+       | ready             |
+       |<------------------|
+
+  example invocation-inside-repository
+    current directory is inside /work/service/.git => show only /work/service working-tree diff, not sibling repositories.
+
+  example invocation-at-parent
+    current directory is /work and immediate children service-a and service-b are repositories => show one aggregate review with repository-qualified changes from both.
+
+  example invocation-with-nested-repository
+    /work/service contains a nested repository /work/service/vendor/plugin => discover /work/service only by default; include plugin only when nested discovery is explicitly enabled or selected.
+
+  example untracked-file
+    tracked modifications plus one untracked text file => Changeset includes both tracked changes and the untracked file.
+
+  example malformed-patch
+    stdin contains malformed patch text => InvalidPatch; no review is opened and no repository state changes.
+
+  open questions
+    Define source-specific limits for binary, symlink, submodule, oversized, and inaccessible files, plus GitHub pagination/rate-limit handling.
+    Define symlink, binary, huge-file, submodule, and permission-denied behavior.
+    Define watch polling/event semantics, debounce, and error recovery.
+    Confirm whether discovery includes grandchildren and how a user explicitly includes nested repositories.

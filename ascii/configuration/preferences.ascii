@@ -1,0 +1,63 @@
+module configuration.preferences
+
+type Preferences = { theme: Text, layout: Text, compact_mode: Boolean, line_numbers: Boolean, wrap_lines: Boolean, transparent_background: Boolean, sidebar: Boolean, agent_notes: Boolean, exclude_untracked: Boolean, auto_split_min_width: Integer, tab_width: Integer, file_gap: Integer, hunk_gap: Integer, context_lines: Integer, watch_interval: Text, scrollbar: Text, mouse: Boolean, keybindings: Map<Text, Text> }
+type ConfigSource = GlobalConfig | RepositoryConfig | CommandLine | BuiltIn
+
+enum PreferenceError
+  InvalidConfig
+  UntrustedRepositoryConfig
+  UnsupportedTheme
+  InvalidKeybinding
+
+feature MenusAndConfiguration
+  input: User menu actions, configuration files, environment overrides, and CLI preferences
+  output: Effective preferences, persisted changes, or PreferenceError
+
+  architecture
+    User: invokes settings or menu actions
+    Menu UI: presents searchable actions and settings
+    Config Resolver: validates sources and precedence
+    Config Store: reads and writes user preferences
+    Theme Catalog: supplies named palettes
+    Menu UI calls Config Resolver
+    Config Resolver reads Config Store and Theme Catalog
+    Config Resolver returns Effective Preferences to Review Session
+
+  relationships
+    Preferences has-a 1 theme; Preferences has-a 1 layout; Preferences has-a 0..* keybindings.
+    Config Resolver composes preferences from ordered ConfigSource values.
+
+  MUST provide a discoverable interactive menu for commands, settings, and help.
+  MUST expose theme, layout, compact mode, line-number, wrapping, transparency, sidebar, agent-note visibility, spacing, context, scrollbar, mouse, and keybinding settings through an interactive settings surface.
+  MUST support transient theme preview and explicit apply/cancel behavior.
+  MUST provide named semantic themes and allow user themes to override semantic tokens.
+  MUST support configuration files, command-specific overrides, environment overrides, and session-level overrides.
+  MUST store mutable UI/session state separately from declarative configuration.
+  MUST support global settings and repository-local preferences; configuration must never be executable code.
+  MUST support automatic preference discovery from the current directory to the repository root and global user configuration.
+  MUST apply precedence in this order: built-in defaults, global user configuration, trusted repository configuration, command-line overrides, active-session changes.
+  MUST not execute code from configuration files.
+  MUST reject malformed settings with a source and field-specific error.
+  MUST show when repository configuration is untrusted and require an explicit trust decision before applying it.
+  MUST persist settings only after an explicit save action or approved autosave policy.
+  MUST use the same theme catalog and visual tokens in menus, dialogs, diff panes, and status areas.
+  MUST provide a usable built-in theme if configuration is absent or unreadable.
+
+  operation ResolvePreferences(sources: List<ConfigSource>) -> Preferences
+    MUST validate every applied value and report invalid values without silently coercing them.
+
+  operation SavePreferences(preferences: Preferences) -> PreferenceError
+    MUST leave the prior persisted configuration unchanged when writing fails.
+
+  example invalid-theme
+    configuration requests an unavailable theme => UnsupportedTheme is shown and built-in theme remains active.
+
+  example untrusted-repository-config
+    repository supplies a theme setting but is not trusted => setting is not applied until the user accepts trust.
+
+  open questions
+    Choose configuration file format and exact platform-specific paths.
+    Choose menu presentation (command palette, hierarchical menu, or both) and quick-entry key.
+    Define autosave behavior and conflict handling when multiple config sources change.
+    Define the built-in theme catalog and palette names.
+    Define whether custom user palettes support semantic tokens only or arbitrary styling.

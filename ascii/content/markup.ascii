@@ -1,0 +1,30 @@
+module content.markup
+
+feature RichReviewMarkup
+  input: Plain text or experimental structured note markup
+  output: Text or MarkupError
+
+  architecture
+    Markup Source: supplies note content
+    Parser: validates supported markup
+    Renderer: converts validated content to safe terminal/browser output
+    Review Surface: displays rendered note
+    Markup Source supplies Parser
+    Parser supplies Renderer
+    Renderer supplies Review Surface
+
+  relationships none:
+    Markup is a content transformation and does not own review entities.
+
+  MUST preserve plain-text rendering for every note.
+  MUST require explicit experimental opt-in before rendering rich markup.
+  MUST escape or reject content that could execute code or inject terminal control sequences.
+  MUST report unknown markup elements and degrade to plain text when safe rendering is unavailable.
+  MUST provide a standalone preview command when markup support is enabled.
+
+  example unsafe-control
+    note contains a terminal control sequence => sequence is escaped or removed and plain text remains readable.
+
+  open questions
+    Decide whether markup is in scope and define an interoperable grammar and supported elements.
+    Define width-aware layout and whether markup rendering is identical across terminal and browser surfaces.

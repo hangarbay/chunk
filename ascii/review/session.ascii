@@ -1,0 +1,73 @@
+module review.session
+
+use domain.types
+
+type ReviewState = Text
+type ReviewPreferences = Text
+type ReviewIntent = Text
+
+feature ReviewSession
+  input: Changeset, initial preferences, and user intents
+  output: Updated review state, rendered view model, or named error
+
+  architecture
+    +-------------+       +----------------+       +----------------+
+    | Input/Event |------>| Review Store   |------>| View Projection|
+    +-------------+       +-------+--------+       +----------------+
+                                    |
+                                    v
+                            +-------+--------+
+                            | Intent Reducer |
+                            +----------------+
+
+  relationships
+    ReviewSession has-a 1 Changeset; ReviewSession has-a 0..* ReviewNote; ReviewSession has-a 1 ReviewPreferences.
+
+  state review: ReviewState
+  state notes: List<domain.types.ReviewNote>
+  state preferences: ReviewPreferences
+
+  MUST maintain one active file selection that is either absent for an empty changeset or references a file in the changeset.
+  MUST support navigation across files and hunks without changing source content.
+  MUST provide split, unified, and automatic layout choices.
+  MUST choose automatic layout using terminal width and a configurable threshold; the threshold value remains unresolved.
+  MUST allow runtime layout and line-number visibility changes.
+  MUST provide keyboard navigation; exact key bindings are configurable and unresolved.
+  SHOULD support mouse navigation and selection where the terminal reports mouse events.
+  MUST distinguish review-domain intents from Bubble Tea messages and commands.
+  MUST preserve review state when terminal dimensions change.
+  MUST support a quit-pending state after the first Ctrl+C and preserve the complete review state until confirmation or cancellation.
+  MUST quit immediately on q when no text editor or modal action consumes the key.
+  MUST quit on a second Ctrl+C received during the quit-pending prompt and clear that prompt when its confirmation window expires.
+  MUST quit immediately when q is pressed outside an active text-entry or modal control.
+  MUST allow Escape to cancel quit-pending state without changing selection, scroll positions, comments, or preferences.
+  MUST report invalid navigation and note actions as non-mutating errors or ignored no-ops according to an explicitly selected policy.
+  MUST render review notes and replies inline with their anchored diff rows.
+  MUST map mouse wheel events to the pane under the pointer while preserving independent scroll positions.
+  MUST allow a pressed pointer in the diff pane to begin line-range selection and release to finalize it.
+  MUST open the comment composer for a valid selected range and return to the prior focus after cancel or save.
+
+  operation ApplyIntent(state: ReviewState, intent: ReviewIntent) -> ReviewState
+    MUST return the next state without changing the input state.
+
+  sequence select-file
+    +------+       +---------------+       +----------------+
+    | User |       | Review Store  |       | View Projection|
+    +--+---+       +-------+-------+       +-------+--------+
+       |                   |                       |
+       | select(path)      |                       |
+       |------------------>|                       |
+       |                   | validate and update   |
+       |                   |---------------------->|
+       |                   | projected selection   |
+       |                   |<----------------------|
+       | updated view      |                       |
+       |<------------------|                       |
+
+  example narrow-terminal
+    terminal width below the configured auto threshold => unified layout; selected file and scroll position remain unchanged.
+
+  open questions
+    Specify navigation keys, focus order, wraparound behavior, mouse interactions, search, and accessibility behavior.
+    Specify scroll anchoring on refresh and resize, plus behavior when the selected file disappears.
+    Confirm whether notes are local-only, exportable, or publishable to remote review systems.

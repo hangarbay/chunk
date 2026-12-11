@@ -1,0 +1,227 @@
+module ui.terminal
+
+use domain.types
+use review.session
+use configuration.preferences
+
+type TerminalView = Text
+
+enum FocusArea
+  FileList
+  ReviewPane
+  Menu
+  Search
+
+feature TerminalInterface
+  input: Review state, terminal dimensions, keyboard events, and mouse events when supported
+  output: Terminal cells and user intents
+
+  architecture
+    Bubble Tea Loop: owns the terminal event lifecycle
+    Review UI Model: adapts domain state and UI navigation
+    Review Pane: shows selected diff and annotations
+    File List: navigates review files
+    Menu Layer: exposes actions and settings
+    Theme Renderer: styles all visible UI elements
+    Bubble Tea Loop updates Review UI Model
+    Review UI Model projects File List, Review Pane, and Menu Layer
+    Theme Renderer styles all rendered elements
+
+  relationships
+    TerminalInterface has-a 1 Review UI Model; Review UI Model has-a 1 File List and 1 Review Pane; Menu Layer and Search are conditional UI states.
+
+  MUST use Bubble Tea's model-update-view lifecycle for the interactive terminal application.
+  MUST present a deliberate visual hierarchy using a compact header, clearly separated navigation and content panels, and a persistent contextual footer.
+  MUST use restrained semantic color, readable whitespace, aligned columns, and concise labels; it MUST NOT render placeholder source-code content when no diff is loaded.
+  MUST show an actionable empty state that explains how to load or discover repository changes.
+  MUST support compact and full-density presentation, transparent background, scrollbar policies, configurable scroll speed, mouse capture, and glyph fallbacks.
+  MUST support live theme previews that apply on confirmation and revert on cancellation.
+  MUST use consistent theme tokens for borders, focus, selection, additions, deletions, context, metadata, and errors.
+  MUST keep configuration and menu interactions discoverable through a command/menu surface rather than requiring memorized shortcuts.
+  MUST render multiple files with a navigable file list and a diff review region.
+  MUST show discovered repositories as a selectable group with per-repository changed-file counts.
+  MUST include repository-relative identity in file rows when multiple repositories are active.
+  MUST render unified and split layouts and select automatic layout from terminal dimensions and approved preferences.
+  MUST render actual source-provided diff hunks and lines in the focused diff pane.
+  MUST keep the diff pane vertically scrollable and retain the selected file's viewport position while navigating other panes.
+  MUST render additions, deletions, context, file paths, and available line numbers with distinct visual treatment.
+  MUST NOT substitute explanatory placeholder code for a loaded changeset's real patch content.
+  MUST support keyboard operation without requiring a mouse.
+  MUST make every visible actionable TUI element pointer-interactive, including navigation rows, menu entries, settings controls, buttons, tabs, comment threads, and scrollbars.
+  MUST support mouse-wheel scrolling over the file list, diff pane, menu, dialogs, and comment pane independently.
+  MUST support dragging across multiple diff lines to select a contiguous range and invoke add-comment.
+  MUST support clicking a comment/reply thread to focus it and clicking its reply action to compose a response.
+  MUST support scrollbar thumb dragging when scrollbars are visible.
+  MUST show hover, pressed, selected, and focused states using theme tokens.
+  MUST provide a clear keyboard/mouse interaction hint for the focused component.
+  MUST provide an always-visible quit action in the footer and allow quitting with q or Ctrl+C.
+  MUST not terminate on the first Ctrl+C; it MUST show a quit prompt and terminate on a second Ctrl+C within the prompt window.
+  MUST allow Escape or any non-quit action at the prompt to return to the active review without losing state.
+  MUST restore terminal state on every normal quit path.
+  MUST support mouse navigation, scrolling, and line-range selection whenever the terminal protocol and UI framework report those events.
+  MUST provide keyboard alternatives for every mouse action.
+  MUST degrade gracefully when mouse reporting is unavailable, without disabling keyboard review.
+  MUST handle terminal resize without losing selected file, notes, or active review state.
+  MUST provide deterministic behavior for empty changesets and terminal widths too small for split view.
+  MUST show current focus visibly and keep focus movement predictable across panes and overlays.
+  MUST NOT make terminal rendering responsible for VCS access or persistence.
+
+  operation Render(state: review.session.ReviewState, width: Integer, height: Integer) -> TerminalView
+    MUST return a view without mutating review state.
+
+  example review-workbench (illustrative)
+    +--------------------------------------------------------------------------------+
+    | CHUNK  ~/work/chunk  main  review: working tree                 ? help  : menu |
+    ╭──────────────────────────╮ ╭──────────────────────────────────────────────╮
+    │ REPOSITORIES             │ │ DIFF  src/review.go                           │
+    │  service-api       2     │ │                                              │
+    │  worker           0     │ │ Nothing to review                             │
+    │                          │ │ Changes will appear here when files change.   │
+    │ CHANGED FILES            │ │                                              │
+    │ > review.go              │ │                                              │
+    │   review_test.go         │ ╰──────────────────────────────────────────────╯
+    │                          │ ╭──────────────────────────────────────────────╮
+    │                          │ │ DISCUSSION                                   │
+    │                          │ │ 2 comments  ·  1 reply                       │
+    │                          │ ╰──────────────────────────────────────────────╯
+    ╰──────────────────────────╯
+    | REVIEW  2 notes  1/3 files    SPLIT  UTF-8  q quit  Ctrl+C quit  ? help      |
+    +--------------------------------------------------------------------------------+
+    Focus is shown on the file row and diff pane through the active theme's focus token.
+
+  example comment-selection-overlay (illustrative)
+    +--------------------------------------------------------------------------------+
+    | CHUNK  ~/work/chunk  main  review: working tree                 ? help  : menu |
+    +----------------------+---------------------------------------------------------+
+    | FILES                | DIFF  src/review.go                                    |
+    | > M  review.go       |  18  func Update(msg Msg) Model                         |
+    |   A  review_test.go  | >19 +  state, cmd := reducer.Apply(msg)                 |
+    |   D  old_api.go      | >20 -  return state                                   |
+    |                      | >21 +  return nextState                                 |
+    |                      |                                                         |
+    |                      |   [selected range: new 19-21]                           |
+    |                      |        +--------------------------------------+           |
+    |                      |        | ADD COMMENT                            |           |
+    |                      |        | Selected: 3 lines                     |           |
+    |                      |        | Comment: [Explain the state change...] |           |
+    |                      |        |                         [Cancel] [Save]|           |
+    |                      |        +--------------------------------------+           |
+    +----------------------+---------------------------------------------------------+
+    | DRAG selected lines  ·  wheel scroll  ·  click Save  ·  Esc cancel              |
+    +--------------------------------------------------------------------------------+
+
+  example comment-reply-thread (illustrative)
+    +--------------------------------------------------------------------------------+
+    | CHUNK  ~/work/chunk  main  review: working tree                 ? help  : menu |
+    +----------------------+---------------------------------------------------------+
+    | FILES                | DIFF  src/review.go                       COMMENTS  2     |
+    | > M  review.go       |  20 - return state        [thread: 2 replies]           |
+    |   A  review_test.go  |                                                         |
+    |   D  old_api.go      |    +-----------------------------------------------+      |
+    |                      |    | REVIEWER  ·  10:32                          |      |
+    |                      |    | Should this preserve the command result?     |      |
+    |                      |    |   AUTHOR  ·  10:34                           |      |
+    |                      |    |   Yes, command is now returned separately.    |      |
+    |                      |    |   [Reply] [Resolve]                           |      |
+    |                      |    +-----------------------------------------------+      |
+    |                      |                                                         |
+    +----------------------+---------------------------------------------------------+
+    | click thread / Reply  ·  wheel scroll  ·  Tab focus  ·  Esc close              |
+    +--------------------------------------------------------------------------------+
+
+  example command-menu (illustrative)
+    +--------------------------------------------------------------------------------+
+    | CHUNK  ~/work/chunk  main  review: working tree                 ? help  : menu |
+    +----------------------+---------------------------------------------------------+
+    | FILES                | DIFF  src/review.go                                    |
+    |   M  review.go       |                                                         |
+    |   A  review_test.go  |        +--------------------------------------+          |
+    |   D  old_api.go      |        | COMMANDS                    / filter |          |
+    |                      |        | > Toggle split / unified      Ctrl+V |          |
+    |                      |        |   Search changed files        /      |          |
+    |                      |        |   Add review note             C      |          |
+    |                      |        |   Choose theme                T      |          |
+    |                      |        |   Open settings               ,      |          |
+    |                      |        +--------------------------------------+          |
+    +----------------------+---------------------------------------------------------+
+    | COMMANDS  type to filter                                      Enter run  Esc close|
+    +--------------------------------------------------------------------------------+
+
+  example settings-menu (illustrative)
+    +--------------------------------------------------------------------------------+
+    | CHUNK  ~/work/chunk  main  review: working tree                 ? help  : menu |
+    +----------------------+---------------------------------------------------------+
+    | FILES                | SETTINGS                                                |
+    |   M  review.go       |  Appearance                                             |
+    |   A  review_test.go  |  Theme             [ Charmtone Panther             > ] |
+    |   D  old_api.go      |  Layout            [ Auto                          > ] |
+    |                      |  Compact mode      [ Off ]                             |
+    |                      |  Transparent       [ Off ]                             |
+    |                      |  Line numbers      [ On  ]                             |
+    |                      |  Wrap lines        [ Off ]                             |
+    |                      |  Mouse             [ On  ]                             |
+    |                      |                                                         |
+    +----------------------+---------------------------------------------------------+
+    | SETTINGS  click or Tab focus  ·  wheel scroll  ·  Enter edit  ·  Esc back     |
+    +--------------------------------------------------------------------------------+
+
+  example narrow-terminal (illustrative)
+    +------------------------------------------------------+
+    | CHUNK  main  working tree                     ? help |
+    +------------------------------------------------------+
+    | FILES  3 changed                                     |
+    | > M  review.go                                       |
+    |   A  review_test.go                                  |
+    |   D  old_api.go                                      |
+    +------------------------------------------------------+
+    | DIFF  review.go  unified                             |
+    |  18  func Update(msg Msg) Model                      |
+    |  19 - return state                                   |
+    |  19 + return nextState                               |
+    +------------------------------------------------------+
+    | REVIEW  2 notes  click line  ·  drag range  ·  wheel scroll  ·  ? help|
+    +------------------------------------------------------+
+    At narrow widths the file list and diff remain vertically stacked and usable.
+
+  example multi-repository-header (illustrative)
+    +--------------------------------------------------------------------------------+
+    | CHUNK  ~/work/projects  3 repositories  2 changed  ? help  : menu                |
+    +----------------------+---------------------------------------------------------+
+    | REPOSITORIES         | DIFF  service-a/src/main.go             2 files changed |
+    | > service-a  2       |  18  func main() {                                        |
+    |   service-b  0       |  19 - oldCall()                                            |
+    |   tools      1       |  19 + newCall()                                            |
+    +----------------------+---------------------------------------------------------+
+    | FILES  service-a     | click repository to filter  ·  wheel scroll             |
+    +--------------------------------------------------------------------------------+
+
+  example quit-confirmation (illustrative)
+    +--------------------------------------------------------------------------------+
+    | CHUNK  ~/work/chunk  main  review: working tree                 ? help  : menu |
+    +----------------------+---------------------------------------------------------+
+    | FILES                | DIFF  src/review.go                                    |
+    | > M  review.go       |  18  func Update(msg Msg) Model                         |
+    |                      |                                                         |
+    +----------------------+---------------------------------------------------------+
+    | Ctrl+C again to quit  ·  Esc to continue reviewing                              |
+    +--------------------------------------------------------------------------------+
+
+  example empty-review
+    changeset contains zero files => render a welcoming empty state with repository context, a clear no-changes explanation, and concise keyboard/mouse actions; do not show fabricated diff lines.
+    ╭─────────────────────────────╮
+    │ DIFF                        │
+    │                             │
+    │ Nothing to review           │
+    │ Changes will appear here.   │
+    │                             │
+    ╰─────────────────────────────╯
+
+  example focus-menu
+    user opens the menu from the file list => menu appears as an overlay, focus is indicated, and Escape returns focus to the prior region.
+
+  open questions
+    Select exact pane arrangement, menu placement, status/help bars, compact mode, and minimum dimensions.
+    Select Bubble Tea, Bubbles, Lip Gloss, Glamour, syntax highlighting, and diff-rendering dependencies and versions.
+    Define theme token names, built-in palette set, customization format, wrapping, search, copy behavior, and default shortcuts.
+    Define fallback behavior when terminal mouse reporting is unavailable; keyboard operation remains mandatory.
+    Decide whether mouse wheel events over a pane change focus or scroll it without changing focus.

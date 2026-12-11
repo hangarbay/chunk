@@ -1,0 +1,61 @@
+module cli.commands
+
+use sources.loading
+use vcs.providers
+
+feature CommandLine
+  input: Text containing process arguments, environment values, standard input, and terminal capabilities
+  output: Interactive session, static text, structured data, or exit error
+
+  architecture
+    Process: provides arguments and environment
+    Command Router: parses and dispatches commands
+    Source Services: load review and workspace data
+    TUI Runner: starts interactive terminal loop
+    Static Renderer: writes non-interactive output
+    Process supplies arguments to Command Router
+    Command Router requests data from Source Services
+    Command Router starts TUI Runner
+    Command Router starts Static Renderer
+
+  relationships none:
+    Commands orchestrate source and presentation modules without owning review entities.
+
+  MUST provide help and version output.
+  MUST make the backend-first default invocation load the current Git working-tree diff, render it as unified patch text, write it to standard output, and exit without starting a TUI.
+  MUST select the invocation directory's repository when inside a repository; otherwise aggregate immediate child repositories, preserving repository identity in static output.
+  MUST return success with empty output when no changes exist, and return non-zero with a diagnostic on standard error for source or rendering failures.
+  MUST support explicit patch input from standard input and direct two-file comparison as backend-first source modes.
+  MUST support an interactive Git diff command and direct two-file/patch review.
+  MUST select static output when explicitly requested and provide a documented policy for non-interactive output.
+  MUST return non-zero status for invalid arguments, source failures, and rendering failures.
+  MUST keep help and version commands independent of repository discovery.
+  MUST provide commands for diff, show, log, status, open, patch, pager, difftool, stash show, remote review, session, daemon, markup, skill, update, completion, and feedback.
+  MUST support static and versioned JSON status output, browser review, remote pull-request/commit/comparison selection, and Git/Jujutsu/Sapling pager entry points.
+  MUST provide versioned machine-readable review/session output and keep raw patch inclusion opt-in.
+  MUST provide shell completion and machine-readable command help for supported shells.
+  MUST provide standalone markup preview and bundled review-guidance display commands when those features are enabled.
+  MUST provide update-check and update commands that respect installation ownership.
+  MUST NOT change repository state as a side effect of a read-only viewing command.
+
+  sequence dispatch
+    +------+       +------+       +---------------+
+    | User |       | CLI  |       | Source Router |
+    +--+---+       +--+---+       +-------+-------+
+       |              |                   |
+       | command      |                   |
+       |------------->|                   |
+       |              | parse and load    |
+       |              |------------------>| 
+       |              | result            |
+       |              |<------------------|
+       | view/error   |                   |
+       |<-------------|                   |
+
+  example piped-output
+    output is redirected and static mode is selected => command emits text and exits without entering Bubble Tea's interactive input loop.
+
+  open questions
+    Define exact subcommands, flags, exit codes, shell completion, and supported combinations for all named command families.
+    Define browser mode lifecycle, local bind address, authentication, and supported review sources.
+    Define static-output format stability and JSON schema/versioning guarantees.

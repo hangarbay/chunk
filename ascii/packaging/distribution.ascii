@@ -1,0 +1,32 @@
+module packaging.distribution
+
+feature InstallationAndUpdates
+  input: Text containing install/update source, target platform, and requested version
+  output: Installed Chunk executable, update result, or DistributionError
+
+  architecture
+    User: requests install or update
+    Release Service: provides versioned artifacts
+    Platform Resolver: selects compatible artifact
+    Installer: verifies and installs executable
+    User requests version from Release Service
+    Platform Resolver selects compatible artifact
+    Installer verifies artifact and updates installation
+
+  relationships none:
+    Distribution artifacts are outputs of release infrastructure, not runtime review components.
+
+  MUST provide version output and documented installation instructions.
+  MUST support at least one installation path that does not require Node.js.
+  MUST identify supported operating systems and architectures before release.
+  MUST verify downloaded artifacts before installation.
+  MUST preserve the current installation when verification or installation fails.
+  SHOULD provide a check-only update operation and an explicit version selection operation.
+  MUST NOT self-update when a package manager owns the installation unless that manager's supported mechanism is invoked.
+
+  example incompatible-platform
+    requested platform has no published artifact => UnsupportedPlatform; installed version remains unchanged.
+
+  open questions
+    Define release cadence, supported OS/architectures, package managers, installer mechanism, signatures, and update ownership.
+    Decide whether installer scripts, Homebrew, mise, Nix, Windows packages, or source builds are supported.

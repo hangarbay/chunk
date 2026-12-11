@@ -1,0 +1,88 @@
+module review.workflows
+
+use domain.types
+use review.session
+
+feature ChangesetReview
+  input: Changeset, navigation intents, layout preferences, and review annotations
+  output: Updated view position, selected file/hunk/line, or review note
+
+  architecture
+    Review User: navigates and annotates changes
+    Review Session: owns current review state
+    File Navigator: selects a file
+    Diff Navigator: selects hunks and lines
+    Annotation Store: associates notes with locations
+    Review User acts on Review Session
+    Review Session coordinates File Navigator and Diff Navigator
+    Review Session stores annotations in Annotation Store
+
+  relationships
+    ChangesetReview has-a 1 ReviewSession; ReviewSession has-a 0..* annotations; each annotation references 1 ReviewFile and 1 line range.
+
+  MUST provide a multi-file review stream and file-sidebar navigation.
+  MUST support split, unified, and automatic layout selection.
+  MUST recalculate automatic layout on terminal resize using a configurable minimum width.
+  MUST provide syntax highlighting for supported text languages and a plain-text fallback.
+  MUST allow runtime toggles for layout, line numbers, wrapping, and agent notes.
+  MUST support keyboard navigation and mouse navigation when enabled.
+  MUST support creating local inline notes anchored to a file, side, line range, or hunk.
+  MUST support comment threads with replies, preserving thread parentage, author, and anchor.
+  MUST allow users to add a reply to an existing comment and navigate between a comment and its replies.
+  MUST support pointer drag-selection across multiple contiguous diff lines and create a comment anchored to the selected range.
+  MUST let users select old-side, new-side, or unified diff lines accurately, including in split view.
+  MUST support click-to-focus and click-to-select on every visible interactive TUI control, including file rows, panes, menus, settings, buttons, tabs, comment threads, and scrollbars.
+  MUST support mouse-wheel scrolling in the focused/hovered pane, including file lists, diff content, menus, comment threads, and dialogs.
+  MUST support scrollbar dragging when a scrollbar is displayed.
+  MUST support agent and human annotations with author, rationale/summary, and reply relationships where supplied.
+  MUST preserve comment thread parentage, reply order, author identity, and repository-qualified file anchors in multi-repository reviews.
+  MUST allow selecting multiple contiguous diff lines with the mouse and anchor a new comment to the complete selected range.
+  MUST allow replies to existing comments and retain them as children of the referenced comment.
+  MUST support semantic attention highlights on character ranges without changing diff geometry.
+  MUST reconcile selection, notes, and highlights after reload only when the referenced file identity and content remain compatible.
+  MUST keep local notes separate from remote comments until publication is explicitly requested.
+  MUST support file, hunk, and changed-line navigation.
+  MUST preserve cursor and selection when switching layouts where the target line remains visible.
+  MUST return an explicit empty or unsupported-file view rather than crashing.
+
+  operation AddNote(file: domain.types.FilePath, side: domain.types.Side, start: domain.types.LineNumber, end: domain.types.LineNumber, body: Text) -> domain.types.ValidationResult
+    MUST reject empty bodies and invalid ranges; maximum body length is an open question.
+
+  sequence select-range-and-comment
+    +------+       +----------+       +----------------+
+    | User |       | TUI      |       | Review Session |
+    +--+---+       +----+-----+       +-------+--------+
+       |                |                     |
+       | drag line range|                     |
+       |--------------->|                     |
+       |                | selection range     |
+       |                |-------------------->|
+       | comment action |                     |
+       |--------------->|                     |
+       |                | save anchored note  |
+       |                |-------------------->|
+       | note thread    |                     |
+       |<---------------|<--------------------|
+
+  sequence reply-to-comment
+    +------+       +----------+       +----------------+
+    | User |       | TUI      |       | Review Session |
+    +--+---+       +----+-----+       +-------+--------+
+       |                |                     |
+       | activate reply |                     |
+       |--------------->|                     |
+       | enter reply    |                     |
+       |--------------->|                     |
+       |                | append child note   |
+       |                |-------------------->|
+       | thread updated |                     |
+       |<---------------|<--------------------|
+
+  example layout-resize
+    split layout active and terminal narrows below threshold => unified layout is shown with the same selected file and line.
+
+  open questions
+    Define exact navigation hierarchy, line selection semantics, note editor behavior, and note persistence.
+    Define syntax-highlighting coverage, maximum file size, and fallback presentation.
+    Define whether comment threads persist locally, export to agents, or publish to remote review providers; define the remote publication confirmation flow.
+    Define behavior for non-contiguous multi-line selections, mouse terminal protocols, and unavailable mouse reporting.

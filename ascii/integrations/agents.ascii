@@ -1,0 +1,47 @@
+module integrations.agents
+
+use domain.types
+use review.session
+
+feature AgentReviewNotes
+  input: Active review session and agent-produced annotations
+  output: Text containing validated notes or IntegrationError
+
+  architecture
+    Review Session: owns active changeset and selection
+    Agent: produces review observations
+    Note Adapter: parses and validates annotations
+    Terminal UI: displays and navigates notes
+    Agent sends annotations to Note Adapter
+    Note Adapter attaches notes to Review Session
+    Review Session projects notes to Terminal UI
+
+  relationships
+    AgentReviewNotes has-a 0..* AgentNote; each AgentNote references 1 review file and 1 line range.
+
+  MUST support displaying notes supplied through an explicitly approved local agent-note format.
+  MUST support loading optional agent context from a structured sidecar file for supported review commands.
+  MUST support bundled review guidance that teaches external agents how to inspect a live review, navigate, annotate, and reply.
+  MUST support live-session inspection, review export, context export, navigation, and reload when the session API is enabled.
+  MUST support adding a note anchored to a file, old-side line, new-side line, or hunk.
+  MUST support batch application of validated notes from structured input.
+  MUST support listing and filtering notes by author category and file.
+  MUST support replying to, removing, and clearing notes through authorized session actions.
+  MUST support adding and clearing semantic attention highlights through authorized session actions.
+  MUST support selecting a session by repository or session identifier and return structured output when requested.
+  MUST allow raw patch and note inclusion only through explicit request options.
+  MUST keep agent notes hidden until the user enables their display or a reviewed setting makes them visible.
+  MUST allow navigation to the file and line range referenced by a note.
+  MUST reject malformed or out-of-review note anchors without changing the review.
+  MUST NOT execute agent-provided commands or treat note text as trusted instructions.
+  SHOULD support a live session interface for agent tools to discover the active review and submit notes.
+  MUST distinguish agent notes, user-authored local notes, and remote review comments visually and in stored data.
+  MUST require explicit experimental opt-in for rich note markup and preserve a plain-text summary fallback.
+
+  example invalid-agent-anchor
+    agent note references an unknown file => note is reported as invalid and is not displayed as an anchored review note.
+
+  open questions
+    Define agent note schema, author identity, lifecycle, update/removal behavior, and live-session protocol.
+    Decide whether to provide an installable review skill and helper commands or document an interoperable external workflow.
+    Define whether notes are persisted and whether an agent can access the repository beyond the selected diff.

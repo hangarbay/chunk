@@ -1,0 +1,49 @@
+module testing.strategy
+
+type VerificationResult = Text
+
+feature IncrementalTestDrivenChanges
+  input: Proposed behavior change, implementation diff, unit tests, and TUI interaction tests
+  output: Verified incremental change or failing diagnostics
+
+  architecture
+    Change Proposal: defines one bounded behavior increment
+    Requirement Map: links behavior to ASCII requirements
+    Unit Test Harness: exercises pure logic and boundaries
+    TUI Test Harness: drives model messages and pointer/keyboard events
+    Integration Harness: verifies source/runtime wiring
+    Change Proposal maps to Requirement Map
+    Requirement Map drives Unit Test Harness and TUI Test Harness
+    Harnesses report verification before the increment is accepted
+
+  relationships none:
+    Test harness components validate behavior and do not own application domain state.
+
+  MUST develop changes as small, independently reviewable increments.
+  MUST add or update unit tests for every behavior change before or with its implementation.
+  MUST add or update a TUI test for every change that affects visible output, navigation, focus, keyboard/mouse interaction, resize, or terminal lifecycle.
+  MUST test TUI behavior through deterministic model/update/view execution without requiring a human-operated terminal.
+  MUST provide an integration/PTY harness for behaviors dependent on terminal protocol, rendering, mouse reporting, signals, or terminal restoration.
+  MUST use a testable UI model/update/view boundary and keep domain behavior independent of terminal rendering.
+  MUST include tests for both keyboard and mouse paths for pointer-interactive behavior.
+  MUST capture and compare stable semantic view output or inspect view cells/regions without relying on fragile color escape-sequence snapshots alone.
+  MUST test terminal dimensions, narrow layouts, empty data, and failure states for each affected view.
+  MUST map each changed normative requirement to at least one named unit test and, when UI-observable, one named TUI test.
+  MUST run the affected package tests after each increment before beginning the next increment.
+  MUST run the complete test suite and race tests for concurrent code before considering a milestone complete.
+  MUST preserve a runnable application state at every completed increment.
+  MUST NOT bundle unrelated features into one implementation increment.
+
+  operation VerifyIncrement(requirement_id: Text, unit_test: Text, tui_test: ?Text) -> VerificationResult
+    MUST fail verification if a required test is missing or fails.
+    MUST record command, result, and affected requirement for each run.
+
+  example mouse-comment-test
+    requirement is drag-selecting diff lines and opening a comment editor => unit test validates anchor range and TUI test simulates press/move/release, checks selected rows, opens editor, and verifies saved thread anchor.
+
+  example non-ui-change
+    requirement changes provider parsing only => unit tests cover parsed values and errors; a TUI test is not required unless visible output or interaction changes.
+
+  open questions
+    Select PTY library, golden/view assertion strategy, supported CI platforms, and screenshot policy.
+    Define minimum supported terminal emulators and the mouse protocol behavior to test.

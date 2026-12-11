@@ -1,0 +1,41 @@
+module vcs.providers
+
+use domain.types
+
+type ProviderError = Text
+type ProviderResult = Text
+
+feature VCSProviders
+  input: Text containing repository location and source-specific revision or comparison request
+  output: Changeset and workspace/history metadata, or ProviderError
+
+  architecture
+    Source Router: requests source operations
+    Provider Contract: defines shared provider capabilities
+    Git Provider: required initial implementation
+    Optional Providers: jj, Sapling, and remote services if approved
+    Source Router interacts with Provider Contract
+    Git Provider implements Provider Contract
+    Optional Providers implement Provider Contract
+
+  relationships none:
+    Git is the required initial provider; other providers are optional parity modules pending approval.
+
+  MUST provide Git working tree and direct revision comparison capabilities for the initial product.
+  MUST keep provider-specific revision syntax inside the provider boundary.
+  MUST report unavailable executables, invalid revisions, and unsupported repository formats distinctly.
+  MUST NOT run mutating VCS commands during view and review operations.
+  SHOULD expose provider-neutral changesets and repository metadata.
+  MAY add Jujutsu, Sapling, GitHub, and pager integrations after scope approval.
+
+  operation LoadWorkingTree(repository: Text) -> ProviderResult
+    MUST include untracked files for native working-tree review when readable and supported.
+    MUST return a ProviderError for unreadable files without modifying repository state.
+
+  example missing-git
+    Git repository selected but Git executable is unavailable => ProviderUnavailable; no fallback mutates files.
+
+  open questions
+    Decide whether full equivalence requires Jujutsu, Sapling, GitHub, pager, and difftool.
+    Define supported Git versions, authentication sources, rate limits, and GitHub Enterprise policy.
+    Define whether all providers must have feature parity or may expose provider-specific capabilities.

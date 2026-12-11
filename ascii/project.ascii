@@ -1,0 +1,55 @@
+module project
+
+use domain.types
+use review.workflows
+use sources.loading
+use vcs.providers
+use vcs.history
+use ui.terminal
+use configuration.preferences
+use web.review
+use integrations.agents
+use runtime.sessions
+use content.markup
+use packaging.distribution
+use testing.strategy
+
+feature Chunk
+  input: Text containing CLI arguments, terminal events, filesystem state, repository state, browser requests, and local session requests
+  output: Interactive review, static output, structured result, or named error
+
+  architecture
+    CLI and User: invoke review and management workflows
+    Command Runtime: validates arguments and coordinates features
+    Source Adapters: load local and remote review inputs
+    Review Domain: owns normalized changesets and annotations
+    Session Runtime: coordinates TUI, browser, and agent clients
+    Bubble Tea UI: renders the persistent workbench
+    Configuration: resolves menus, preferences, keybindings, and themes
+    Output Modes: render static and structured output
+    Test Harness: validates every incremental behavior change
+    Command Runtime coordinates Source Adapters and Review Domain
+    Review Domain supplies Bubble Tea UI, Browser Review, and Output Modes
+    Session Runtime coordinates Review Domain and Agent Integrations
+    Configuration supplies preferences and semantic themes to all surfaces
+    Requirement Map drives Unit, TUI, and Integration Tests
+
+  relationships none:
+    This feature specifies system composition; domain ownership is declared in component modules.
+
+  MUST be implemented in Go using Bubble Tea for the interactive terminal application.
+  MUST deliver the backend-first milestone before the TUI: `chunk` without arguments emits a static unified diff and exits; interactive rendering is not part of this milestone.
+  MUST provide a persistent workspace layout, discoverable menus/configuration, and semantic theme system.
+  MUST keep review-domain state distinct from UI state and source-provider state.
+  MUST keep terminal, browser, static, structured, and agent/session surfaces on shared review semantics when those surfaces are enabled.
+  MUST default to read-only repository behavior for review workflows.
+  MUST support multi-repository review: invocation within a repository reviews that repository; invocation from a parent directory aggregates child repository diffs.
+  MUST display repository identity throughout aggregated review navigation, comments, and output.
+  MUST follow the incremental test-driven change strategy specified in testing.strategy.
+
+  example initial-review
+    user launches Chunk in a Git repository with working-tree changes => Chunk loads a changeset and opens the terminal review, or returns a named source error without changing repository data.
+
+  open questions
+    Decide staged delivery order and which capabilities are required in the first release versus later milestones.
+    Define supported operating systems, architectures, minimum Go version, and minimum terminal capabilities.
