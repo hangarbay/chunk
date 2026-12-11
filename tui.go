@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var (
@@ -210,11 +211,11 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "shift+up", "shift+k":
 			if m.selectionActive {
-				m.selectionEnd = max(0, m.selectionEnd-1)
+				m.selectionEnd = m.clampedSelectionEnd(m.selectionEnd, max(0, m.selectionEnd-1))
 			}
 		case "shift+down", "shift+j":
 			if m.selectionActive {
-				m.selectionEnd = min(len(m.lines)-1, m.selectionEnd+1)
+				m.selectionEnd = m.clampedSelectionEnd(m.selectionEnd, min(len(m.lines)-1, m.selectionEnd+1))
 			}
 		case "escape":
 			m.selectionActive = false
@@ -225,6 +226,8 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.noteDraft = ""
 				m.composerActive = true
 			}
+		case "d", "delete":
+			m.deleteFocusedNote()
 		case "up", "k":
 			m.scrollBy(-1)
 		case "down", "j":
@@ -251,18 +254,23 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollBy(3)
 		case tea.MouseButtonNone:
 			if message.Action == tea.MouseActionMotion {
-				m.hoveredRow = m.selectableDiffRow(message.Y, message.X)
+				m.hoveredRow = m.hoverableDiffRow(message.Y, message.X)
 			}
 		case tea.MouseButtonLeft:
 			switch message.Action {
 			case tea.MouseActionMotion:
-				m.hoveredRow = m.selectableDiffRow(message.Y, message.X)
+				m.hoveredRow = m.hoverableDiffRow(message.Y, message.X)
 				if row := m.renderedRowAtMouseY(message.Y, 1); m.selectionActive && row >= 0 {
-					m.selectionEnd = row
+					m.selectionEnd = m.clampedSelectionEnd(m.selectionEnd, row)
 				}
 			case tea.MouseActionPress:
 				if row := m.selectableDiffRow(message.Y, message.X); row >= 0 {
-					m.selectedNote = noteIDAtLine(m.notes, row)
+					if id := noteIDAtLine(m.notes, row); id != "" {
+						m.selectedNote = id
+						m.selectionActive = false
+						break
+					}
+					m.selectedNote = ""
 					m.selectionStart = row
 					m.selectionEnd = row
 					m.selectionActive = true
@@ -303,6 +311,29 @@ func noteIDAtLine(notes []reviewNote, line int) string {
 	return ""
 }
 
+func noteCoversLine(notes []reviewNote, line int) bool {
+	return noteIDAtLine(notes, line) != ""
+}
+
+func (m reviewModel) clampedSelectionEnd(current, target int) int {
+	if target == current {
+		return current
+	}
+	step := 1
+	if target < current {
+		step = -1
+	}
+	for pos := current + step; pos >= 0 && pos < len(m.lines); pos += step {
+		if noteCoversLine(m.notes, pos) {
+			return pos - step
+		}
+		if pos == target {
+			return target
+		}
+	}
+	return target
+}
+
 // diffGutterWidth is the combined marker and old/new line-number column
 // count rendered before the diff text; only the text area is selectable.
 const diffGutterWidth = 11
@@ -316,6 +347,14 @@ func (m reviewModel) selectableDiffRow(mouseY, mouseX int) int {
 		return -1
 	}
 	if !m.lineNumber && mouseX < 1 {
+		return -1
+	}
+	return row
+}
+
+func (m reviewModel) hoverableDiffRow(mouseY, mouseX int) int {
+	row := m.selectableDiffRow(mouseY, mouseX)
+	if row >= 0 && noteCoversLine(m.notes, row) {
 		return -1
 	}
 	return row
@@ -358,7 +397,7 @@ func (m reviewModel) renderedRowAtMouseY(mouseY, viewportTop int) int {
 
 func (m reviewModel) currentDiffRow() int {
 	for index := m.scroll; index < len(m.lines); index++ {
-		if isDiffContentLine(m.lines[index]) {
+		if isDiffContentLine(m.lines[index]) && !noteCoversLine(m.notes, index) {
 			return index
 		}
 	}
@@ -397,6 +436,8 @@ func (m *reviewModel) saveNote() {
 		for _, parent := range m.notes {
 			if parent.id == m.replyParent {
 				m.notes = append(m.notes, reviewNote{id: fmt.Sprintf("note-%d", len(m.notes)+1), filePath: parent.filePath, start: parent.start, end: parent.end, oldStart: parent.oldStart, oldEnd: parent.oldEnd, newStart: parent.newStart, newEnd: parent.newEnd, body: strings.TrimSpace(m.noteDraft), replyTo: parent.id})
+				m.selectionActive = false
+				m.selectedNote = parent.id
 				return
 			}
 		}
@@ -408,7 +449,27 @@ func (m *reviewModel) saveNote() {
 	}
 	file := m.files[fileIndexAtLine(m.files, start)]
 	oldStart, oldEnd, newStart, newEnd := selectionLineRanges(m.lineNumbers, start, end)
-	m.notes = append(m.notes, reviewNote{id: fmt.Sprintf("note-%d", len(m.notes)+1), filePath: file.path, start: start, end: end, oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd, body: strings.TrimSpace(m.noteDraft)})
+	id := fmt.Sprintf("note-%d", len(m.notes)+1)
+	m.notes = append(m.notes, reviewNote{id: id, filePath: file.path, start: start, end: end, oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd, body: strings.TrimSpace(m.noteDraft)})
+	m.selectionActive = false
+	m.selectedNote = id
+}
+
+func (m *reviewModel) deleteFocusedNote() {
+	note := m.selectedNoteAtScroll()
+	if note == nil {
+		return
+	}
+	id := note.id
+	kept := make([]reviewNote, 0, len(m.notes))
+	for _, candidate := range m.notes {
+		if candidate.id == id || candidate.replyTo == id {
+			continue
+		}
+		kept = append(kept, candidate)
+	}
+	m.notes = kept
+	m.selectedNote = ""
 }
 
 func (m reviewModel) selectedNoteAtScroll() *reviewNote {
@@ -540,8 +601,7 @@ func (m reviewModel) View() string {
 	}
 	base := m.reviewView()
 	if m.composerActive {
-		modal := m.commentComposerView()
-		return lipgloss.Place(m.width, max(m.height, lipgloss.Height(base)), lipgloss.Center, lipgloss.Center, modal)
+		return m.overlayCommentModal(base)
 	}
 	if m.showPrefs {
 		return lipgloss.Place(m.width, max(m.height, lipgloss.Height(base)), lipgloss.Center, lipgloss.Center, m.preferencesView())
@@ -557,7 +617,8 @@ func (m reviewModel) commentComposerView() string {
 	}
 	selection := ""
 	if m.replyParent == "" && m.selectionStart >= 0 && m.selectionStart < len(m.lines) {
-		selection = fmt.Sprintf("Selected lines %d-%d", m.selectionStart+1, m.selectionEnd+1)
+		start, end := orderedRange(m.selectionStart, m.selectionEnd)
+		selection = fmt.Sprintf("Selected lines %d-%d", start+1, end+1)
 	}
 	rows := []string{
 		headerStyle.Width(width - 4).Render(title),
@@ -567,6 +628,35 @@ func (m reviewModel) commentComposerView() string {
 	}
 	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
 	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
+}
+
+func (m reviewModel) overlayCommentModal(base string) string {
+	modal := m.commentComposerView()
+	rows := strings.Split(base, "\n")
+	modalRows := strings.Split(modal, "\n")
+	modalWidth := lipgloss.Width(modal)
+	left := (m.width - modalWidth) / 2
+	if left < 0 {
+		left = 0
+	}
+	top := 1
+	if band := len(rows) - 2; band > len(modalRows) {
+		top += (band - len(modalRows)) / 2
+	}
+	for index, modalRow := range modalRows {
+		row := top + index
+		if row < 0 || row >= len(rows) {
+			continue
+		}
+		baseRow := rows[row]
+		prefix := ansi.Truncate(baseRow, left, " ")
+		if short := left - lipgloss.Width(prefix); short > 0 {
+			prefix += strings.Repeat(" ", short)
+		}
+		suffix := ansi.TruncateLeft(baseRow, left+modalWidth, "")
+		rows[row] = prefix + modalRow + suffix
+	}
+	return strings.Join(rows, "\n")
 }
 
 func (m reviewModel) reviewView() string {
@@ -623,15 +713,6 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 			}
 		}
 	}
-	if m.composerActive {
-		prompt := "Add comment to selected lines"
-		if m.replyParent != "" {
-			prompt = "Reply to comment"
-		}
-		contentLines = append(contentLines, headerStyle.Width(contentWidth).Render(prompt))
-		contentLines = append(contentLines, addedStyle.Width(contentWidth).Render(m.noteDraft+"▏"))
-		contentLines = append(contentLines, footerStyle.Width(contentWidth).Render("Ctrl+S save  ·  Enter newline  ·  Esc cancel"))
-	}
 	if len(contentLines) > visibleLines {
 		contentLines = contentLines[:visibleLines]
 	}
@@ -659,6 +740,13 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 		footer = "↑/↓ scroll  ·  click row to select  ·  drag range  ·  c comment  ·  r reply  ·  q quit"
 	} else if width < 64 {
 		footer = "j/k scroll · c comment · q quit"
+	}
+	if m.selectedNote != "" && !m.composerActive {
+		if width >= 64 {
+			footer = "↑/↓ scroll · drag select · c comment · r reply · d delete · q quit"
+		} else {
+			footer = "c comment · d delete · q quit"
+		}
 	}
 	output.WriteString(footerStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(footer))
 	return output.String()
@@ -732,10 +820,14 @@ func (m reviewModel) renderDiffLine(index int, line string, style lipgloss.Style
 		return style.SetString(line)
 	}
 	marker := " "
-	if selected {
+	switch {
+	case selected:
 		marker = "▌"
 		style = style.Background(lipgloss.Color("#483D70"))
-	} else if hovered {
+	case noteCoversLine(m.notes, index):
+		marker = "✓"
+		style = style.Background(lipgloss.Color("#2E4361"))
+	case hovered:
 		style = style.Background(lipgloss.Color("#3A3A50"))
 	}
 	if !m.lineNumber {

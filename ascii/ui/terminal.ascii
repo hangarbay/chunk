@@ -62,6 +62,10 @@ feature TerminalInterface
   MUST make every visible actionable TUI element pointer-interactive, including navigation rows, menu entries, settings controls, buttons, tabs, comment threads, and scrollbars.
   MUST support mouse-wheel scrolling over the file list, diff pane, menu, dialogs, and comment pane independently.
   MUST support dragging across multiple diff lines to select a contiguous range and invoke add-comment.
+  MUST open the add-comment composer when a pointer drag is released over a multi-line range that contains diff content.
+  MUST render the comment composer as a modal centered over the live diff view with a transparent backdrop: the diff rows, the active selection highlight, the header, and the footer MUST remain visible around the modal; the backdrop MUST NOT be dimmed or replaced by a blank canvas.
+  MUST render finalized comment ranges with a persistent marker and color distinct from the live selection, and MUST exclude finalized rows from any new hover, click, or drag selection; only deleting the comment clears the finalized presentation.
+  MUST show a delete hint in the footer while a comment thread is focused.
   MUST support clicking a comment/reply thread to focus it and clicking its reply action to compose a response.
   MUST support scrollbar thumb dragging when scrollbars are visible.
   MUST show hover, pressed, selected, and focused states using theme tokens.

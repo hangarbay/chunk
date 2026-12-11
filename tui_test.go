@@ -226,8 +226,11 @@ func TestReviewModelCommentsAndReplies(t *testing.T) {
 	if note.oldStart != 2 || note.oldEnd != 3 || note.newStart != 2 || note.newEnd != 3 {
 		t.Fatalf("multi-side range anchor incorrect: %#v", note)
 	}
-	if !strings.Contains(model.View(), "review both sides") || !strings.Contains(model.View(), "▌") {
-		t.Fatal("saved inline comment or selected range was not rendered")
+	if !strings.Contains(model.View(), "review both sides") || !strings.Contains(model.View(), "✓") {
+		t.Fatal("saved inline comment or finalized range was not rendered")
+	}
+	if strings.Contains(model.View(), "▌") {
+		t.Fatal("saving a comment must finalize the range, not keep a live selection")
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
 	model = updated.(reviewModel)
@@ -352,6 +355,133 @@ func TestReviewModelDragCommentsAtEndOfSelection(t *testing.T) {
 	}
 	if commentRow < 0 || thirdRow < 0 || commentRow <= thirdRow {
 		t.Fatalf("comment should render after the last selected line: comment=%d last=%d rows=%q", commentRow, thirdRow, rows)
+	}
+}
+
+func TestReviewModelComposerOverlaysDiff(t *testing.T) {
+	patch := "diff --git a/file.go b/file.go\n@@ -1,4 +1,4 @@\n first\n second\n-third\n+fourth\n fifth"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 16
+	for index, line := range model.lines {
+		if strings.HasPrefix(line, "@@") {
+			model.scroll = index
+			break
+		}
+	}
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion, X: 20, Y: 4})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, X: 20, Y: 4})
+	model = updated.(reviewModel)
+	if !model.composerActive {
+		t.Fatalf("drag release did not open the composer: %#v", model)
+	}
+	rows := strings.Split(model.View(), "\n")
+	if len(rows) != model.height {
+		t.Fatalf("overlay must keep the full terminal height, got %d rows", len(rows))
+	}
+	if !strings.Contains(strings.Join(rows[:4], "\n"), "second") {
+		t.Fatal("diff rows above the modal must stay visible while composing")
+	}
+	modalSeen := false
+	for _, row := range rows {
+		if strings.Contains(row, "Add comment") {
+			modalSeen = true
+		}
+	}
+	if !modalSeen {
+		t.Fatal("composer modal was not rendered")
+	}
+	selectionVisible := false
+	for index, row := range rows {
+		if index < 4 && strings.Contains(row, "▌") {
+			selectionVisible = true
+		}
+	}
+	if !selectionVisible {
+		t.Fatal("selection highlight must stay visible while composing")
+	}
+}
+
+func TestReviewModelFinalizedRangesCannotMerge(t *testing.T) {
+	patch := "diff --git a/file.go b/file.go\n@@ -1,5 +1,5 @@\n first\n second\n-third\n+fourth\n fifth"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 16
+	for index, line := range model.lines {
+		if strings.HasPrefix(line, "@@") {
+			model.scroll = index
+			break
+		}
+	}
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion, X: 20, Y: 4})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, X: 20, Y: 4})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if len(model.notes) != 1 || model.selectionActive || model.selectedNote != model.notes[0].id {
+		t.Fatalf("save must finalize the range and focus the thread: %#v", model)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 6})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	if model.selectionStart != 5 || model.selectionEnd != 5 {
+		t.Fatalf("drag must stop adjacent to finalized rows: %#v", model)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	if model.selectionActive || model.selectedNote != model.notes[0].id {
+		t.Fatalf("press on a finalized row must focus the thread, not select: %#v", model)
+	}
+}
+
+func TestReviewModelFocusedCommentDeletion(t *testing.T) {
+	patch := "diff --git a/file.go b/file.go\n@@ -1,4 +1,4 @@\n first\n second\n-third\n+fourth"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 16
+	for index, line := range model.lines {
+		if strings.HasPrefix(line, "@@") {
+			model.scroll = index
+			break
+		}
+	}
+	model.selectionStart = 2
+	model.selectionEnd = 4
+	model.selectionActive = true
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if len(model.notes) != 2 || !strings.Contains(model.View(), "✓") {
+		t.Fatalf("comment and reply not finalized: %#v", model.notes)
+	}
+	if !strings.Contains(model.View(), "d delete") {
+		t.Fatal("focused comment must show the delete hint")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	model = updated.(reviewModel)
+	if len(model.notes) != 0 || model.selectedNote != "" {
+		t.Fatalf("delete must remove the thread and its replies: notes=%d focus=%q", len(model.notes), model.selectedNote)
+	}
+	if strings.Contains(model.View(), "✓") {
+		t.Fatal("deleting the comment must lift the finalized marker")
 	}
 }
 
