@@ -12,7 +12,7 @@ import (
 func TestRunPatchInput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	patch := "diff --git a/a b/a\n"
-	if err := run([]string{"--patch"}, strings.NewReader(patch), &stdout, &stderr); err != nil {
+	if err := run([]string{"--patch", "--static"}, strings.NewReader(patch), &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
 	if stdout.String() != patch {

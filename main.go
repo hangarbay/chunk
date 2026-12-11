@@ -28,6 +28,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	showVersion := flags.Bool("version", false, "print version")
 	showHelp := flags.Bool("help", false, "print help")
 	patchInput := flags.Bool("patch", false, "read a unified patch from standard input")
+	noDiff := flags.Bool("no-diff", false, "open the terminal interface without rendering the diff")
+	staticOutput := flags.Bool("static", false, "print the diff without starting the terminal interface")
 	paths := flags.String("paths", "", "comma-separated pathspecs")
 	staged := flags.Bool("staged", false, "show staged changes")
 	unstaged := flags.Bool("unstaged", false, "show unstaged changes")
@@ -39,15 +41,25 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 	if *showHelp {
-		_, err := fmt.Fprintln(stdout, "Usage: chunk [--staged|--unstaged] [--paths path,...] [--patch]\nWithout options, print the Git working-tree diff. --patch reads a unified patch from stdin.")
+		_, err := fmt.Fprintln(stdout, "Usage: chunk [--static] [--no-diff] [--staged|--unstaged] [--paths path,...] [--patch]\nWithout options, open the colored TUI. --static prints the Git working-tree diff; --patch reads a unified patch from stdin.")
 		return err
+	}
+	if *staticOutput && *noDiff {
+		return errors.New("--static cannot be combined with --no-diff")
 	}
 	if *patchInput {
 		if flags.NArg() != 0 || *staged || *unstaged || *paths != "" {
 			return errors.New("--patch cannot be combined with repository options")
 		}
-		_, err := io.Copy(stdout, stdin)
-		return err
+		if *staticOutput {
+			_, err := io.Copy(stdout, stdin)
+			return err
+		}
+		patch, err := io.ReadAll(stdin)
+		if err != nil {
+			return fmt.Errorf("read patch input: %w", err)
+		}
+		return startTUI(patch, *noDiff)
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument: %s", flags.Arg(0))
@@ -61,6 +73,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		patch, e := gitDiff(repo, *staged, *unstaged, *paths)
 		if e != nil {
 			return e
+		}
+		if !*staticOutput {
+			return startTUI(patch, *noDiff)
 		}
 		_, e = io.Copy(stdout, bytes.NewReader(patch))
 		return e
@@ -83,6 +98,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 	}
 	sort.Strings(repos)
+	var workspacePatch bytes.Buffer
 	for _, root := range repos {
 		patch, diffErr := gitDiff(root, *staged, *unstaged, *paths)
 		if diffErr != nil {
@@ -91,14 +107,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if len(patch) == 0 {
 			continue
 		}
-		if _, err = fmt.Fprintf(stdout, "# Repository: %s\n", filepath.Base(root)); err != nil {
+		if _, err = fmt.Fprintf(&workspacePatch, "# Repository: %s\n", filepath.Base(root)); err != nil {
 			return err
 		}
-		if _, err = stdout.Write(patch); err != nil {
+		if _, err = workspacePatch.Write(patch); err != nil {
 			return err
 		}
 	}
-	return nil
+	if *staticOutput {
+		_, err = io.Copy(stdout, &workspacePatch)
+		return err
+	}
+	return startTUI(workspacePatch.Bytes(), *noDiff)
 }
 
 var errNoRepository = errors.New("no Git repository")

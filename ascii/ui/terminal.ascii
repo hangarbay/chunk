@@ -31,6 +31,9 @@ feature TerminalInterface
     TerminalInterface has-a 1 Review UI Model; Review UI Model has-a 1 File List and 1 Review Pane; Menu Layer and Search are conditional UI states.
 
   MUST use Bubble Tea's model-update-view lifecycle for the interactive terminal application.
+  MUST provide an initial interactive diff viewer using Bubble Tea, render loaded patch lines with distinct visible colors for additions, deletions, and metadata, support scrolling with arrow keys, j/k, PageUp/PageDown, and mouse wheel, and quit immediately when q is pressed.
+  MUST fill addition rows with a muted green background, deletion rows with a muted red background, and metadata rows with a subdued panel background; background fills MUST extend to the terminal width.
+  MUST disable interactive diff rendering when the `--no-diff` option is selected while keeping the terminal interface and quit control active.
   MUST present a deliberate visual hierarchy using a compact header, clearly separated navigation and content panels, and a persistent contextual footer.
   MUST use restrained semantic color, readable whitespace, aligned columns, and concise labels; it MUST NOT render placeholder source-code content when no diff is loaded.
   MUST show an actionable empty state that explains how to load or discover repository changes.
