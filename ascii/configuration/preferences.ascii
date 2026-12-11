@@ -29,6 +29,7 @@ feature MenusAndConfiguration
 
   MUST provide a discoverable interactive menu for commands, settings, and help.
   MUST expose theme, layout, compact mode, line-number, wrapping, transparency, sidebar, agent-note visibility, spacing, context, scrollbar, mouse, and keybinding settings through an interactive settings surface.
+  MUST in the initial TUI provide a session-local preferences pane that toggles line-number and diff visibility without persisting settings.
   MUST support transient theme preview and explicit apply/cancel behavior.
   MUST provide named semantic themes and allow user themes to override semantic tokens.
   MUST support configuration files, command-specific overrides, environment overrides, and session-level overrides.

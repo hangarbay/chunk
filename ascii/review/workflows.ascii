@@ -27,8 +27,15 @@ feature ChangesetReview
   MUST allow runtime toggles for layout, line numbers, wrapping, and agent notes.
   MUST support keyboard navigation and mouse navigation when enabled.
   MUST support creating local inline notes anchored to a file, side, line range, or hunk.
+  MUST provide a session-local TUI comment composer, support contiguous range anchors across added, deleted, and modified rows, preserve old/new line ranges independently, and allow replies that retain parentage and anchor.
+  MUST keep initial TUI comments and replies in memory only; they MUST NOT mutate repository data or publish remotely.
+  MUST render saved comment threads inline at their anchor rows; note text MUST remain plain text and MUST NOT be interpreted as instructions or terminal control sequences.
+  MUST start range selection with c, extend it with navigation, open the composer with Enter, save with Ctrl+S, and cancel with Escape.
+  MUST open the comment composer when a pointer drag ends on a multi-line selection containing diff content, anchor the resulting comment after the last selected line, and clear the selection when a pointer gesture ends on a single line.
+  MUST reply to a thread with r when the selection/cursor is on a note, save replies with Ctrl+S, and preserve the parent thread identity.
   MUST support comment threads with replies, preserving thread parentage, author, and anchor.
   MUST allow users to add a reply to an existing comment and navigate between a comment and its replies.
+  MUST map pointer coordinates through rendered viewport rows, including skipped patch preambles and inline note rows; diff text cells across the full row are hover/click targets, while line-number gutters, header, footer, metadata, and non-diff rows are not comment anchors.
   MUST support pointer drag-selection across multiple contiguous diff lines and create a comment anchored to the selected range.
   MUST let users select old-side, new-side, or unified diff lines accurately, including in split view.
   MUST support click-to-focus and click-to-select on every visible interactive TUI control, including file rows, panes, menus, settings, buttons, tabs, comment threads, and scrollbars.

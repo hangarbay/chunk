@@ -22,9 +22,24 @@ func TestReviewModelQuit(t *testing.T) {
 }
 
 func TestReviewModelNoDiff(t *testing.T) {
-	view := (reviewModel{noDiff: true, patch: "-old\n+new"}).View()
+	view := newReviewModel([]byte("-old\n+new"), true).View()
 	if !strings.Contains(view, "Diff rendering disabled.") || strings.Contains(view, "-old") || strings.Contains(view, "+new") {
 		t.Fatalf("diff should be disabled: %q", view)
+	}
+}
+
+func TestReviewModelOneFilenameHeaderPerFile(t *testing.T) {
+	patch := "diff --git a/tui.go b/tui.go\nindex 1234567..abcdef0 100644\n--- a/tui.go\n+++ b/tui.go\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/other.go b/other.go\nindex 1111111..2222222 100644\n--- a/other.go\n+++ b/other.go\n@@ -1 +1 @@\n-left\n+right"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 120
+	view := model.View()
+	if strings.Count(view, " tui.go") != 2 || strings.Count(view, " other.go") != 1 {
+		t.Fatalf("expected one header per file plus the pinned current-file header, got view: %q", view)
+	}
+	for _, plumbing := range []string{"diff --git", "index 1234567..abcdef0", "--- a/tui.go", "+++ b/tui.go"} {
+		if strings.Contains(view, plumbing) {
+			t.Fatalf("view should hide patch plumbing %q: %q", plumbing, view)
+		}
 	}
 }
 
@@ -32,17 +47,59 @@ func TestReviewModelColoredDiff(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	lipgloss.SetHasDarkBackground(true)
 	model := newReviewModel([]byte("diff --git a/file b/file\n-old\n+new\n context"), false)
-	model.width = 60
+	model.width = 99
 	view := model.View()
-	for _, text := range []string{"diff --git", "-old", "+new", "context", "q quit", "\x1b[48;2;72;42;50m", "\x1b[48;2;24;59;50m"} {
+	for _, text := range []string{"file\x1b[0m", "old", "new", "context", "q quit", "\x1b[48;2;72;42;50m", "\x1b[48;2;24;59;50m"} {
 		if !strings.Contains(view, text) {
 			t.Errorf("view missing %q: %q", text, view)
 		}
 	}
 }
 
+func TestReviewModelHeaderRemainsFixedAndTracksVisibleFile(t *testing.T) {
+	patch := "diff --git a/first.go b/first.go\n-old\n+new\ndiff --git a/second.go b/second.go\n-before\n+after\n+third\n+fourth\n+fifth\n+sixth\n+seventh\n+eighth\n+ninth\n+tenth\n"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 8
+	initial := strings.Split(model.View(), "\n")
+	if !strings.Contains(initial[0], "first.go") {
+		t.Fatalf("initial header does not show the first file: %q", initial[0])
+	}
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+	model = updated.(reviewModel)
+	scrolled := strings.Split(model.View(), "\n")
+	if !strings.Contains(scrolled[0], "second.go") {
+		t.Fatalf("header did not track the file at the top of the viewport: %q", scrolled[0])
+	}
+	if len(initial) != len(scrolled) || len(scrolled) != model.height {
+		t.Fatalf("header or footer moved the fixed layout: initial=%d scrolled=%d terminal=%d", len(initial), len(scrolled), model.height)
+	}
+}
+
+func TestReviewModelFooterRemainsAtViewportBottom(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+	model := newReviewModel([]byte("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine"), false)
+	model.width = 60
+	model.height = 8
+	initialRows := strings.Split(model.View(), "\n")
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+	model = updated.(reviewModel)
+	scrolledRows := strings.Split(model.View(), "\n")
+	shortFooter := "j/k scroll · c comment · q quit"
+	if !strings.Contains(initialRows[len(initialRows)-1], shortFooter) || !strings.Contains(scrolledRows[len(scrolledRows)-1], shortFooter) {
+		t.Fatalf("footer was not kept on the final viewport row: initial=%q scrolled=%q", initialRows, scrolledRows)
+	}
+	if len(initialRows) != len(scrolledRows) {
+		t.Fatalf("viewport row count changed while scrolling: %d != %d", len(initialRows), len(scrolledRows))
+	}
+	if len(initialRows) != model.height {
+		t.Fatalf("view rows = %d, want terminal height %d", len(initialRows), model.height)
+	}
+}
+
 func TestReviewModelScrollsDiff(t *testing.T) {
-	model := newReviewModel([]byte("one\ntwo\nthree\nfour\nfive\nsix"), false)
+	model := newReviewModel([]byte("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight"), false)
 	model.width = 32
 	model.height = 8
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
@@ -58,6 +115,345 @@ func TestReviewModelScrollsDiff(t *testing.T) {
 	model = updated.(reviewModel)
 	if model.scroll != 0 {
 		t.Fatalf("wheel up scroll = %d, want 0", model.scroll)
+	}
+}
+
+func TestReviewModelLineNumbersAndPreferences(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file b/file\n@@ -1 +1 @@\n-old\n+new"), false)
+	model.width = 100
+	model.height = 8
+	view := model.View()
+	if !strings.Contains(view, "1      old") || !strings.Contains(view, "│") {
+		t.Fatalf("line-number gutter or right scrollbar missing: %q", view)
+	}
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	model = updated.(reviewModel)
+	if strings.Contains(model.View(), "1      old") {
+		t.Fatal("line number gutter remained after toggle")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	model = updated.(reviewModel)
+	if !model.showPrefs || !strings.Contains(model.View(), "Preferences") || !strings.Contains(model.View(), "╭") {
+		t.Fatal("preferences pane did not open")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	if !model.noDiff {
+		t.Fatal("preferences pane did not toggle diff rendering")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(reviewModel)
+	if model.showPrefs || !strings.Contains(model.View(), "Diff rendering disabled.") {
+		t.Fatal("preferences did not close or preserve the diff setting")
+	}
+}
+
+func TestReviewModelStreamsFilesWithoutBlankPadding(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+	patch := "diff --git a/first.go b/first.go\n-old\n+new\ndiff --git a/second.go b/second.go\n-before\n+after"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 80
+	model.height = 7
+	model.scroll = model.files[0].end - 1
+	view := model.View()
+	if !strings.Contains(view, "new") || !strings.Contains(view, "second.go") || strings.Contains(view, "diff --git") || !strings.Contains(view, "before") {
+		t.Fatalf("viewport did not continue into the next file: %q", view)
+	}
+	rows := strings.Split(view, "\n")
+	for _, row := range rows[1 : len(rows)-1] {
+		if strings.Contains(row, "\x1b[38;2;183;183;201;48;2;36;36;50m\x1b[0m") {
+			t.Fatalf("diff stream inserted blank padding: %q", row)
+		}
+	}
+}
+
+func TestReviewModelRendersOldAndNewLineNumbers(t *testing.T) {
+	patch := "diff --git a/file.go b/file.go\n--- a/file.go\n+++ b/file.go\n@@ -10,3 +20,3 @@\n context\n-deleted\n+added\n tail"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 90
+	view := model.View()
+	for _, expected := range []string{"10   20 context", "11      deleted", "     21 added", "12   22 tail"} {
+		if !strings.Contains(view, expected) {
+			t.Errorf("view missing %q: %q", expected, view)
+		}
+	}
+}
+
+func TestReviewModelOmitsFileTree(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n-old\n+new"), false)
+	model.width = 100
+	model.height = 10
+	wideView := model.View()
+	model.width = 160
+	widerView := model.View()
+	if lipgloss.Width(wideView) != 100 || lipgloss.Width(widerView) != 160 {
+		t.Fatalf("layout widths = %d and %d, want 100 and 160", lipgloss.Width(wideView), lipgloss.Width(widerView))
+	}
+	if lipgloss.Width(widerView)-lipgloss.Width(wideView) != 60 {
+		t.Fatal("increasing terminal width did not expand the diff pane")
+	}
+	if strings.Contains(wideView, "Files (1)") || !strings.Contains(widerView, "file.go") {
+		t.Fatal("file tree was not removed or diff is missing")
+	}
+}
+
+func TestReviewModelCommentsAndReplies(t *testing.T) {
+	patch := "diff --git a/file.go b/file.go\n@@ -1,3 +1,3 @@\n context\n-deleted\n+added\n tail"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 16
+	model.selectionStart = 3
+	model.selectionEnd = 5
+	model.selectionActive = true
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	if !model.composerActive {
+		t.Fatal("Enter did not open the range comment composer")
+	}
+	for _, character := range "review both sides" {
+		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+		model = updated.(reviewModel)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if model.composerActive || len(model.notes) != 1 {
+		t.Fatalf("comment was not saved: active=%v notes=%d", model.composerActive, len(model.notes))
+	}
+	note := model.notes[0]
+	if note.oldStart != 2 || note.oldEnd != 3 || note.newStart != 2 || note.newEnd != 3 {
+		t.Fatalf("multi-side range anchor incorrect: %#v", note)
+	}
+	if !strings.Contains(model.View(), "review both sides") || !strings.Contains(model.View(), "▌") {
+		t.Fatal("saved inline comment or selected range was not rendered")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(reviewModel)
+	if model.composerActive || len(model.notes) != 1 {
+		t.Fatal("canceling composer changed comments or left the composer open")
+	}
+	model.scroll = note.start
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	if !model.composerActive || model.replyParent != note.id {
+		t.Fatal("reply composer did not target parent note")
+	}
+	for _, character := range "follow up" {
+		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+		model = updated.(reviewModel)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if len(model.notes) != 2 || model.notes[1].replyTo != note.id || model.notes[1].oldStart != note.oldStart || model.notes[1].newEnd != note.newEnd {
+		t.Fatalf("reply lost parentage or anchor: %#v", model.notes)
+	}
+	if !strings.Contains(model.View(), "↳ follow up") {
+		t.Fatalf("reply was not rendered inline: %q", model.View())
+	}
+}
+
+func TestReviewModelMouseUsesRenderedRows(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+	patch := "diff --git a/file.go b/file.go\nindex abc..def 100644\n--- a/file.go\n+++ b/file.go\n@@ -1,2 +1,3 @@\n context\n-old\n+new\n tail"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 12
+	for index, line := range model.lines {
+		if strings.HasPrefix(line, "@@") {
+			model.scroll = index
+			break
+		}
+	}
+	model.viewTop = model.scroll
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	if model.selectionStart < 0 || !strings.HasPrefix(model.lines[model.selectionStart], " ") {
+		t.Fatalf("screen row 2 should select the first context line: index=%d line=%q", model.selectionStart, model.lines[model.selectionStart])
+	}
+	if !model.selectionActive {
+		t.Fatal("click should leave the row selected")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	model = updated.(reviewModel)
+	if !model.composerActive {
+		t.Fatal("c should open the composer on the selected row")
+	}
+}
+
+func TestReviewModelSelectsRenderedDiffRowAfterPreamble(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\nindex abc..def 100644\n--- a/file.go\n+++ b/file.go\n@@ -1 +1 @@\n-old\n+new"), false)
+	model.width = 90
+	model.height = 8
+	model.scroll = 1
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	if model.selectionStart != 5 || !strings.HasPrefix(model.lines[model.selectionStart], "-") {
+		t.Fatalf("click selected patch index %d (%q), want deleted diff row index 5", model.selectionStart, model.lines[model.selectionStart])
+	}
+}
+
+func TestReviewModelClickSelectsRenderedDiffRow(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n@@ -1 +1 @@\n-old\n+new"), false)
+	model.width = 100
+	model.height = 10
+	model.scroll = 1
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	if model.selectionStart != 2 || model.selectionEnd != 2 || !model.selectionActive {
+		t.Fatalf("press did not select exactly one diff row: %#v", model)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	if model.selectionActive || model.composerActive {
+		t.Fatalf("single-line click should deselect without opening the composer: %#v", model)
+	}
+}
+
+func TestReviewModelDragCommentsAtEndOfSelection(t *testing.T) {
+	patch := "diff --git a/file.go b/file.go\n@@ -1,3 +1,3 @@\n first\n second\n-third\n+fourth\n fifth"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 14
+	for index, line := range model.lines {
+		if strings.HasPrefix(line, "@@") {
+			model.scroll = index
+			break
+		}
+	}
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion, X: 20, Y: 4})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, X: 20, Y: 4})
+	model = updated.(reviewModel)
+	if !model.composerActive || model.selectionStart != 2 || model.selectionEnd != 4 {
+		t.Fatalf("drag did not open composer on range: %#v", model)
+	}
+	for _, character := range "end anchor" {
+		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+		model = updated.(reviewModel)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	rows := strings.Split(model.View(), "\n")
+	commentRow, thirdRow := -1, -1
+	for index, row := range rows {
+		if strings.Contains(row, "end anchor") {
+			commentRow = index
+		}
+		if strings.Contains(row, "third") {
+			thirdRow = index
+		}
+	}
+	if commentRow < 0 || thirdRow < 0 || commentRow <= thirdRow {
+		t.Fatalf("comment should render after the last selected line: comment=%d last=%d rows=%q", commentRow, thirdRow, rows)
+	}
+}
+
+func TestReviewModelRowHoverAndGutterExclusion(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n@@ -1 +1 @@\n-old\n+new"), false)
+	model.width = 100
+	model.scroll = 1
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonNone, Action: tea.MouseActionMotion, X: 5, Y: 2})
+	model = updated.(reviewModel)
+	if model.hoveredRow != -1 {
+		t.Fatal("line-number gutter hover should not activate the diff row")
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonNone, Action: tea.MouseActionMotion, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	if model.hoveredRow != 2 {
+		t.Fatalf("full diff text row was not hoverable: %d", model.hoveredRow)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	if model.selectionStart != 2 || model.selectionEnd != 2 {
+		t.Fatalf("click did not select row: %#v", model)
+	}
+}
+
+func TestReviewModelRejectsClickOutsideDiffRows(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n@@ -1 +1 @@\n-old\n+new\n context"), false)
+	model.width = 90
+	model.height = 8
+	for _, mouseY := range []int{0, 7} {
+		updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, Y: mouseY})
+		model = updated.(reviewModel)
+		if model.selectionActive {
+			t.Fatalf("non-diff row y=%d began selection at %d", mouseY, model.selectionStart)
+		}
+	}
+}
+
+func TestReviewModelPointerSelectsDeletedAndAddedRange(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n@@ -1 +1 @@\n-old\n+new"), false)
+	model.width = 100
+	model.height = 10
+	for index, line := range model.lines {
+		if strings.HasPrefix(line, "@@") {
+			model.scroll = index
+			break
+		}
+	}
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	if !model.composerActive || model.selectionStart != 2 || model.selectionEnd != 3 {
+		t.Fatalf("mouse drag did not select deleted/added rows: %#v", model)
+	}
+}
+
+func TestReviewModelComposerCancelsWithoutSaving(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n-old\n+new"), false)
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	model = updated.(reviewModel)
+	for _, character := range "discard" {
+		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+		model = updated.(reviewModel)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(reviewModel)
+	if model.composerActive || len(model.notes) != 0 {
+		t.Fatal("canceling a comment composer persisted a note")
+	}
+}
+
+func TestReviewModelRootAndUntrackedFilesVisible(t *testing.T) {
+	patch := "diff --git a/README.md b/README.md\nnew file mode 100644\nindex 0000000..1234567\n--- /dev/null\n+++ b/README.md\n@@ -0,0 +1,2 @@\n+first line\n+second line\ndiff --git a/tui.go b/tui.go\nindex 1234567..abcdef0 100644\n--- a/tui.go\n+++ b/tui.go\n@@ -1 +1 @@\n-old\n+new"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 20
+	view := model.View()
+	if !strings.Contains(view, "README.md") || !strings.Contains(view, "first line") || !strings.Contains(view, "second line") || !strings.Contains(view, "tui.go") {
+		t.Fatalf("root untracked file or following file missing: %q", view)
+	}
+	if strings.Count(view, "README.md") != 2 {
+		t.Fatalf("README should have one pinned header and one file header: %q", view)
+	}
+}
+
+func TestReviewModelCurrentFileSummary(t *testing.T) {
+	patch := "diff --git a/first.go b/first.go\n--- a/first.go\n+++ b/first.go\n@@ -1 +1,2 @@\n-old\n+new\n+extra\ndiff --git a/second.go b/second.go\n--- a/second.go\n+++ b/second.go\n@@ -1 +1 @@\n-before\n+after\n"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 120
+	model.height = 12
+	view := model.View()
+	if strings.Contains(view, "Files (2)") || !strings.Contains(view, "first.go  +2  -1") {
+		t.Fatalf("view should contain diff header without file tree: %q", view)
+	}
+	model.scroll = model.files[1].start
+	model.viewTop = model.scroll
+	model.updateCurrentFile()
+	view = model.View()
+	if !strings.Contains(view, "second.go  +1  -1") || !strings.Contains(view, "second.go") {
+		t.Fatalf("header did not follow current file while scrolling: %q", view)
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -16,12 +17,54 @@ var (
 )
 
 type reviewModel struct {
-	patch  string
-	lines  []string
-	scroll int
-	noDiff bool
-	width  int
-	height int
+	patch               string
+	notes               []reviewNote
+	noteDraft           string
+	selectionStart      int
+	selectionEnd        int
+	selectionActive     bool
+	selectedNote        string
+	hoveredRow          int
+	composerActive      bool
+	replyParent         string
+	lines               []string
+	lineNumbers         []diffLineNumbers
+	files               []reviewFile
+	currentFile         int
+	scroll              int
+	noDiff              bool
+	lineNumber          bool
+	showPrefs           bool
+	preferenceSelection int
+	width               int
+	height              int
+	viewTop             int
+}
+
+type reviewNote struct {
+	id       string
+	filePath string
+	start    int
+	end      int
+	oldStart int
+	oldEnd   int
+	newStart int
+	newEnd   int
+	body     string
+	replyTo  string
+}
+
+type reviewFile struct {
+	path      string
+	start     int
+	end       int
+	additions int
+	deletions int
+}
+
+type diffLineNumbers struct {
+	old int
+	new int
 }
 
 func newReviewModel(patch []byte, noDiff bool) reviewModel {
@@ -30,7 +73,86 @@ func newReviewModel(patch []byte, noDiff bool) reviewModel {
 	if text != "" {
 		lines = strings.Split(text, "\n")
 	}
-	return reviewModel{patch: string(patch), lines: lines, noDiff: noDiff}
+	return reviewModel{patch: string(patch), lines: lines, files: parseReviewFiles(lines), noDiff: noDiff, lineNumber: true, lineNumbers: parseLineNumbers(lines), hoveredRow: -1}
+}
+
+func parseReviewFiles(lines []string) []reviewFile {
+	var files []reviewFile
+	for index, line := range lines {
+		if strings.HasPrefix(line, "diff --git ") {
+			if len(files) > 0 {
+				files[len(files)-1].end = index
+			}
+			fields := strings.Fields(line)
+			path := line
+			if len(fields) >= 4 {
+				path = strings.TrimPrefix(fields[3], "b/")
+			}
+			files = append(files, reviewFile{path: path, start: index})
+			continue
+		}
+		if strings.HasPrefix(line, "diff --git") || strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") {
+			continue
+		}
+		if len(files) == 0 {
+			continue
+		}
+		if strings.HasPrefix(line, "+") {
+			files[len(files)-1].additions++
+		} else if strings.HasPrefix(line, "-") {
+			files[len(files)-1].deletions++
+		}
+	}
+	if len(files) > 0 {
+		files[len(files)-1].end = len(lines)
+	}
+	return files
+}
+
+func parseLineNumbers(lines []string) []diffLineNumbers {
+	lineNumbers := make([]diffLineNumbers, len(lines))
+	var oldLine, newLine int
+	for index, line := range lines {
+		if strings.HasPrefix(line, "@@") {
+			oldLine, newLine = parseHunkLineNumbers(line)
+			continue
+		}
+		if len(line) == 0 {
+			continue
+		}
+		switch line[0] {
+		case ' ':
+			lineNumbers[index] = diffLineNumbers{old: oldLine, new: newLine}
+			oldLine++
+			newLine++
+		case '-':
+			if !strings.HasPrefix(line, "---") {
+				lineNumbers[index] = diffLineNumbers{old: oldLine}
+				oldLine++
+			}
+		case '+':
+			if !strings.HasPrefix(line, "+++") {
+				lineNumbers[index] = diffLineNumbers{new: newLine}
+				newLine++
+			}
+		}
+	}
+	return lineNumbers
+}
+
+func parseHunkLineNumbers(header string) (int, int) {
+	var oldStart, newStart int
+	if _, err := fmt.Sscanf(header, "@@ -%d", &oldStart); err != nil {
+		return 0, 0
+	}
+	separator := strings.Index(header, " +")
+	if separator < 0 {
+		return 0, 0
+	}
+	if _, err := fmt.Sscanf(header[separator+1:], "+%d", &newStart); err != nil {
+		return 0, 0
+	}
+	return oldStart, newStart
 }
 
 func (m reviewModel) Init() tea.Cmd {
@@ -38,11 +160,71 @@ func (m reviewModel) Init() tea.Cmd {
 }
 
 func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	if key, ok := message.(tea.KeyMsg); ok && m.composerActive {
+		return m.updateComposer(key)
+	}
 	switch message := message.(type) {
 	case tea.KeyMsg:
+		if m.showPrefs {
+			switch message.String() {
+			case "esc", "/":
+				m.showPrefs = false
+			case "up", "k":
+				m.preferenceSelection = 0
+			case "down", "j":
+				m.preferenceSelection = 1
+			case "enter", " ":
+				m.togglePreference(m.preferenceSelection)
+			}
+			return m, nil
+		}
 		switch message.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
+		case "/":
+			m.showPrefs = true
+		case "l":
+			m.lineNumber = !m.lineNumber
+		case "c":
+			start, end := m.selectionStart, m.selectionEnd
+			if !m.selectionActive {
+				start = m.currentDiffRow()
+				end = start
+			}
+			if start > end {
+				start, end = end, start
+			}
+			if start >= 0 && lineSelectionHasDiff(m.lines, start, end) {
+				m.selectionStart = start
+				m.selectionEnd = end
+				m.selectionActive = true
+				m.composerActive = true
+				m.noteDraft = ""
+				m.replyParent = ""
+			}
+		case "enter":
+			if m.selectionActive && lineSelectionHasDiff(m.lines, m.selectionStart, m.selectionEnd) {
+				m.noteDraft = ""
+				m.replyParent = ""
+				m.composerActive = true
+			}
+		case "shift+up", "shift+k":
+			if m.selectionActive {
+				m.selectionEnd = max(0, m.selectionEnd-1)
+			}
+		case "shift+down", "shift+j":
+			if m.selectionActive {
+				m.selectionEnd = min(len(m.lines)-1, m.selectionEnd+1)
+			}
+		case "escape":
+			m.selectionActive = false
+			m.selectedNote = ""
+		case "r":
+			if note := m.selectedNoteAtScroll(); note != nil {
+				m.replyParent = note.id
+				m.noteDraft = ""
+				m.composerActive = true
+			}
 		case "up", "k":
 			m.scrollBy(-1)
 		case "down", "j":
@@ -53,27 +235,272 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollBy(m.pageSize())
 		case "home", "g":
 			m.scroll = 0
+			m.viewTop = 0
 		case "end", "G":
 			m.scroll = m.maxScroll()
+			m.viewTop = m.scroll
 		}
 	case tea.MouseMsg:
+		if m.showPrefs || m.composerActive {
+			return m, nil
+		}
 		switch message.Button {
 		case tea.MouseButtonWheelUp:
 			m.scrollBy(-3)
 		case tea.MouseButtonWheelDown:
 			m.scrollBy(3)
+		case tea.MouseButtonNone:
+			if message.Action == tea.MouseActionMotion {
+				m.hoveredRow = m.selectableDiffRow(message.Y, message.X)
+			}
+		case tea.MouseButtonLeft:
+			switch message.Action {
+			case tea.MouseActionMotion:
+				m.hoveredRow = m.selectableDiffRow(message.Y, message.X)
+				if row := m.renderedRowAtMouseY(message.Y, 1); m.selectionActive && row >= 0 {
+					m.selectionEnd = row
+				}
+			case tea.MouseActionPress:
+				if row := m.selectableDiffRow(message.Y, message.X); row >= 0 {
+					m.selectedNote = noteIDAtLine(m.notes, row)
+					m.selectionStart = row
+					m.selectionEnd = row
+					m.selectionActive = true
+				}
+			case tea.MouseActionRelease:
+				if !m.selectionActive {
+					break
+				}
+				if row := m.renderedRowAtMouseY(message.Y, 1); row >= 0 {
+					m.selectionEnd = row
+				}
+				if m.selectionStart != m.selectionEnd && lineSelectionHasDiff(m.lines, min(m.selectionStart, m.selectionEnd), max(m.selectionStart, m.selectionEnd)) {
+					m.composerActive = true
+					m.noteDraft = ""
+					m.replyParent = ""
+				} else {
+					m.selectionActive = false
+					m.selectedNote = ""
+				}
+			}
 		}
 	case tea.WindowSizeMsg:
 		m.width = message.Width
 		m.height = message.Height
 		m.clampScroll()
 	}
+	m.viewTop = m.scroll
+	m.updateCurrentFile()
 	return m, nil
+}
+
+func noteIDAtLine(notes []reviewNote, line int) string {
+	for _, note := range notes {
+		if note.replyTo == "" && line >= note.start && line <= note.end {
+			return note.id
+		}
+	}
+	return ""
+}
+
+// diffGutterWidth is the combined marker and old/new line-number column
+// count rendered before the diff text; only the text area is selectable.
+const diffGutterWidth = 11
+
+func (m reviewModel) selectableDiffRow(mouseY, mouseX int) int {
+	row := m.renderedRowAtMouseY(mouseY, 1)
+	if row < 0 || row >= len(m.lines) || !isDiffContentLine(m.lines[row]) {
+		return -1
+	}
+	if m.lineNumber && mouseX < diffGutterWidth {
+		return -1
+	}
+	if !m.lineNumber && mouseX < 1 {
+		return -1
+	}
+	return row
+}
+
+func (m reviewModel) renderedRowAtMouseY(mouseY, viewportTop int) int {
+	if mouseY < viewportTop {
+		return -1
+	}
+	targetRow := mouseY - viewportTop
+	renderedRow := 0
+	for index := m.scroll; index < len(m.lines) && renderedRow < m.pageSize(); index++ {
+		line := m.lines[index]
+		if isPatchPreamble(line) {
+			if strings.HasPrefix(line, "diff --git ") && fileHeaderAt(m.lines, index) != "" {
+				if renderedRow == targetRow {
+					return -1
+				}
+				renderedRow++
+			}
+			continue
+		}
+		if renderedRow == targetRow {
+			return index
+		}
+		renderedRow++
+		for _, note := range m.notes {
+			if note.replyTo == "" && note.end == index {
+				renderedRow++
+				for _, reply := range m.notes {
+					if reply.replyTo == note.id {
+						renderedRow++
+					}
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func (m reviewModel) currentDiffRow() int {
+	for index := m.scroll; index < len(m.lines); index++ {
+		if isDiffContentLine(m.lines[index]) {
+			return index
+		}
+	}
+	return -1
+}
+
+func (m reviewModel) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch key.Type {
+	case tea.KeyEsc:
+		m.composerActive = false
+		m.replyParent = ""
+		m.noteDraft = ""
+	case tea.KeyCtrlS:
+		if strings.TrimSpace(m.noteDraft) != "" {
+			m.saveNote()
+		}
+		m.composerActive = false
+		m.replyParent = ""
+	case tea.KeyEnter:
+		m.noteDraft += "\n"
+	case tea.KeyBackspace, tea.KeyDelete:
+		if m.noteDraft != "" {
+			_, size := lastRune(m.noteDraft)
+			m.noteDraft = m.noteDraft[:len(m.noteDraft)-size]
+		}
+	case tea.KeyRunes:
+		m.noteDraft += string(key.Runes)
+	case tea.KeySpace:
+		m.noteDraft += " "
+	}
+	return m, nil
+}
+
+func (m *reviewModel) saveNote() {
+	if m.replyParent != "" {
+		for _, parent := range m.notes {
+			if parent.id == m.replyParent {
+				m.notes = append(m.notes, reviewNote{id: fmt.Sprintf("note-%d", len(m.notes)+1), filePath: parent.filePath, start: parent.start, end: parent.end, oldStart: parent.oldStart, oldEnd: parent.oldEnd, newStart: parent.newStart, newEnd: parent.newEnd, body: strings.TrimSpace(m.noteDraft), replyTo: parent.id})
+				return
+			}
+		}
+		return
+	}
+	start, end := orderedRange(m.selectionStart, m.selectionEnd)
+	if start < 0 || end >= len(m.lines) || !lineSelectionHasDiff(m.lines, start, end) || len(m.files) == 0 {
+		return
+	}
+	file := m.files[fileIndexAtLine(m.files, start)]
+	oldStart, oldEnd, newStart, newEnd := selectionLineRanges(m.lineNumbers, start, end)
+	m.notes = append(m.notes, reviewNote{id: fmt.Sprintf("note-%d", len(m.notes)+1), filePath: file.path, start: start, end: end, oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd, body: strings.TrimSpace(m.noteDraft)})
+}
+
+func (m reviewModel) selectedNoteAtScroll() *reviewNote {
+	if m.selectedNote != "" {
+		for index := range m.notes {
+			if m.notes[index].id == m.selectedNote && m.notes[index].replyTo == "" {
+				return &m.notes[index]
+			}
+		}
+	}
+	for index := range m.notes {
+		if m.notes[index].replyTo == "" && m.notes[index].start <= m.scroll && m.scroll <= m.notes[index].end {
+			return &m.notes[index]
+		}
+	}
+	return nil
+}
+
+func orderedRange(start, end int) (int, int) {
+	return min(start, end), max(start, end)
+}
+
+func lineSelectionHasDiff(lines []string, start, end int) bool {
+	for index := start; index <= end && index < len(lines); index++ {
+		if isDiffContentLine(lines[index]) {
+			return true
+		}
+	}
+	return false
+}
+
+func selectionLineRanges(numbers []diffLineNumbers, start, end int) (int, int, int, int) {
+	oldStart, oldEnd, newStart, newEnd := 0, 0, 0, 0
+	for index := start; index <= end && index < len(numbers); index++ {
+		line := numbers[index]
+		if line.old > 0 {
+			if oldStart == 0 {
+				oldStart = line.old
+			}
+			oldEnd = line.old
+		}
+		if line.new > 0 {
+			if newStart == 0 {
+				newStart = line.new
+			}
+			newEnd = line.new
+		}
+	}
+	return oldStart, oldEnd, newStart, newEnd
+}
+
+func lastRune(value string) (rune, int) {
+	for index := len(value) - 1; index >= 0; index-- {
+		if value[index]&0xc0 != 0x80 {
+			return []rune(value[index:])[0], len(value) - index
+		}
+	}
+	return 0, 0
+}
+
+func (m *reviewModel) updateCurrentFile() {
+	if len(m.files) == 0 {
+		return
+	}
+	m.currentFile = fileIndexAtLine(m.files, m.viewTop)
+}
+
+func fileIndexAtLine(files []reviewFile, line int) int {
+	for index, file := range files {
+		if line >= file.start && line < file.end {
+			return index
+		}
+		if line < file.start && index > 0 {
+			return index - 1
+		}
+	}
+	return len(files) - 1
+}
+
+func (m *reviewModel) togglePreference(index int) {
+	switch index {
+	case 0:
+		m.lineNumber = !m.lineNumber
+	case 1:
+		m.noDiff = !m.noDiff
+	}
 }
 
 func (m *reviewModel) scrollBy(delta int) {
 	m.scroll += delta
 	m.clampScroll()
+	m.viewTop = m.scroll
 }
 
 func (m *reviewModel) clampScroll() {
@@ -89,7 +516,7 @@ func (m reviewModel) pageSize() int {
 	if m.height == 0 {
 		return len(m.lines)
 	}
-	pageSize := m.height - 3
+	pageSize := m.height - 2
 	if pageSize < 1 {
 		return 1
 	}
@@ -108,49 +535,285 @@ func (m reviewModel) maxScroll() int {
 }
 
 func (m reviewModel) View() string {
-	var output strings.Builder
 	if m.width < 1 {
 		m.width = 80
 	}
-	output.WriteString(headerStyle.Width(m.width).Render(" CHUNK  Git diff review"))
+	base := m.reviewView()
+	if m.composerActive {
+		modal := m.commentComposerView()
+		return lipgloss.Place(m.width, max(m.height, lipgloss.Height(base)), lipgloss.Center, lipgloss.Center, modal)
+	}
+	if m.showPrefs {
+		return lipgloss.Place(m.width, max(m.height, lipgloss.Height(base)), lipgloss.Center, lipgloss.Center, m.preferencesView())
+	}
+	return base
+}
+
+func (m reviewModel) commentComposerView() string {
+	width := min(max(m.width-8, 36), 70)
+	title := "Add comment"
+	if m.replyParent != "" {
+		title = "Reply"
+	}
+	selection := ""
+	if m.replyParent == "" && m.selectionStart >= 0 && m.selectionStart < len(m.lines) {
+		selection = fmt.Sprintf("Selected lines %d-%d", m.selectionStart+1, m.selectionEnd+1)
+	}
+	rows := []string{
+		headerStyle.Width(width - 4).Render(title),
+		metaStyle.Width(width - 4).Render(selection),
+		addedStyle.Width(width - 4).Render(m.noteDraft + "▏"),
+		footerStyle.Width(width - 4).Render("Ctrl+S save  ·  Enter newline  ·  Esc cancel"),
+	}
+	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
+	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
+}
+
+func (m reviewModel) reviewView() string {
+	return m.diffView(m.width, 1, true)
+}
+
+func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
+	var output strings.Builder
+	fileLabel := "No file"
+	additions, deletions := 0, 0
+	if len(m.files) > 0 {
+		file := m.files[fileIndexAtLine(m.files, m.viewTop)]
+		fileLabel = file.path
+		additions, deletions = file.additions, file.deletions
+	}
+	headerText := fmt.Sprintf(" %s  +%d  -%d", fileLabel, additions, deletions)
+	visibleLines := m.pageSize()
+	if m.height > 0 {
+		visibleLines = max(m.height-2, 1)
+	}
+	output.WriteString(headerStyle.Width(width).MaxWidth(width).Render(headerText))
 	output.WriteByte('\n')
+	contentWidth := max(width-scrollbarWidth, 1)
+	var contentLines []string
 	if m.noDiff {
-		output.WriteString(metaStyle.Width(m.width).Render("Diff rendering disabled."))
-		output.WriteByte('\n')
+		contentLines = []string{metaStyle.Width(contentWidth).Render("Diff rendering disabled.")}
 	} else if len(m.lines) == 0 {
-		output.WriteString(metaStyle.Width(m.width).Render("No changes to review."))
-		output.WriteByte('\n')
+		contentLines = []string{metaStyle.Width(contentWidth).Render("No changes to review.")}
 	} else {
-		for index := m.scroll; index < len(m.lines) && index < m.scroll+m.pageSize(); index++ {
-			line := m.lines[index]
-			style := metaStyle
-			switch {
-			case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
-				style = addedStyle
-			case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
-				style = removedStyle
-			case strings.HasPrefix(line, "@@"), strings.HasPrefix(line, "diff --git"), strings.HasPrefix(line, "index "), strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "):
-				style = headerStyle
+		end := min(m.scroll+visibleLines, len(m.lines))
+		for index := m.scroll; index < end; index++ {
+			if len(contentLines) >= visibleLines {
+				break
 			}
-			output.WriteString(style.Width(m.width).MaxWidth(m.width).Render(line))
+			line := m.lines[index]
+			if isPatchPreamble(line) {
+				if strings.HasPrefix(line, "diff --git ") {
+					if label := fileHeaderAt(m.lines, index); label != "" {
+						contentLines = append(contentLines, m.renderedFilenameRow(index, label, contentWidth))
+					}
+				}
+				continue
+			}
+			contentLines = append(contentLines, m.renderDiffLine(index, line, styleForDiffLine(line)).Width(contentWidth).MaxWidth(contentWidth).Render())
+			for _, note := range m.notes {
+				if note.replyTo == "" && note.end == index {
+					contentLines = append(contentLines, renderNote(note, width-scrollbarWidth))
+					for _, reply := range m.notes {
+						if reply.replyTo == note.id {
+							contentLines = append(contentLines, renderReply(reply, width-scrollbarWidth))
+						}
+					}
+				}
+			}
+		}
+	}
+	if m.composerActive {
+		prompt := "Add comment to selected lines"
+		if m.replyParent != "" {
+			prompt = "Reply to comment"
+		}
+		contentLines = append(contentLines, headerStyle.Width(contentWidth).Render(prompt))
+		contentLines = append(contentLines, addedStyle.Width(contentWidth).Render(m.noteDraft+"▏"))
+		contentLines = append(contentLines, footerStyle.Width(contentWidth).Render("Ctrl+S save  ·  Enter newline  ·  Esc cancel"))
+	}
+	if len(contentLines) > visibleLines {
+		contentLines = contentLines[:visibleLines]
+	}
+	if wide {
+		scrollbarLines := strings.Split(scrollbar(m.scroll, m.maxScroll(), visibleLines), "\n")
+		for index, line := range contentLines {
+			output.WriteString(line)
+			if index < len(scrollbarLines) {
+				output.WriteString(footerStyle.Render(scrollbarLines[index]))
+			}
+			output.WriteByte('\n')
+		}
+	} else {
+		for _, line := range contentLines {
+			output.WriteString(line)
 			output.WriteByte('\n')
 		}
 	}
-	output.WriteString(footerStyle.Width(m.width).Render(scrollbar(m.scroll, m.maxScroll(), m.width)))
-	output.WriteByte('\n')
-	output.WriteString(footerStyle.Width(m.width).Render("↑/↓ or j/k scroll  ·  PgUp/PgDn page  ·  q quit"))
+	for len(contentLines) < visibleLines {
+		output.WriteByte('\n')
+		contentLines = append(contentLines, "")
+	}
+	footer := "↑/↓ scroll · click/drag select · c comment · r reply · q quit"
+	if width >= 92 {
+		footer = "↑/↓ scroll  ·  click row to select  ·  drag range  ·  c comment  ·  r reply  ·  q quit"
+	} else if width < 64 {
+		footer = "j/k scroll · c comment · q quit"
+	}
+	output.WriteString(footerStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(footer))
 	return output.String()
 }
 
-func scrollbar(position, maximum, width int) string {
-	if width < 1 {
+func (m reviewModel) renderedFilenameRow(fileStart int, filename string, width int) string {
+	style := headerStyle.Width(width).MaxWidth(width)
+	if m.hoveredRow == fileStart {
+		style = style.Background(lipgloss.Color("#3A3A50"))
+	}
+	return style.Render(" " + filename)
+}
+
+func renderNote(note reviewNote, width int) string {
+	label := fmt.Sprintf("Comment L%d-L%d R%d-R%d", note.oldStart, note.oldEnd, note.newStart, note.newEnd)
+	return metaStyle.Width(width).Render(label + ": " + sanitizeNote(note.body))
+}
+
+func renderReply(note reviewNote, width int) string {
+	return metaStyle.Width(width).Render("  ↳ " + sanitizeNote(note.body))
+}
+
+func sanitizeNote(body string) string {
+	return strings.Map(func(character rune) rune {
+		if character < 0x20 && character != '\t' && character != '\n' {
+			return ' '
+		}
+		return character
+	}, body)
+}
+
+func styleForDiffLine(line string) lipgloss.Style {
+	switch {
+	case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
+		return addedStyle
+	case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
+		return removedStyle
+	case strings.HasPrefix(line, "@@"):
+		return headerStyle
+	default:
+		return metaStyle
+	}
+}
+
+func isPatchPreamble(line string) bool {
+	return strings.HasPrefix(line, "diff --git ") || strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ")
+}
+
+func fileHeaderAt(lines []string, index int) string {
+	for index >= 0 {
+		line := lines[index]
+		if strings.HasPrefix(line, "diff --git ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 4 {
+				return strings.TrimPrefix(fields[3], "b/")
+			}
+			return ""
+		}
+		if index > 0 && strings.HasPrefix(lines[index-1], "diff --git ") {
+			return strings.TrimPrefix(strings.Fields(lines[index-1])[3], "b/")
+		}
+		index--
+	}
+	return ""
+}
+
+func (m reviewModel) renderDiffLine(index int, line string, style lipgloss.Style) lipgloss.Style {
+	selected := selectionIncludesLine(m.selectionActive, m.selectionStart, m.selectionEnd, index)
+	hovered := m.hoveredRow == index
+	if !isDiffContentLine(line) {
+		return style.SetString(line)
+	}
+	marker := " "
+	if selected {
+		marker = "▌"
+		style = style.Background(lipgloss.Color("#483D70"))
+	} else if hovered {
+		style = style.Background(lipgloss.Color("#3A3A50"))
+	}
+	if !m.lineNumber {
+		return style.SetString(marker + line)
+	}
+	numbers := m.lineNumbers[index]
+	oldNumber := numberOrBlank(numbers.old)
+	newNumber := numberOrBlank(numbers.new)
+	return style.SetString(fmt.Sprintf("%s%4s %4s %s", marker, oldNumber, newNumber, line[1:]))
+}
+
+func selectionIncludesLine(active bool, start, end, line int) bool {
+	if !active {
+		return false
+	}
+	if start > end {
+		start, end = end, start
+	}
+	return line >= start && line <= end
+}
+
+func isDiffContentLine(line string) bool {
+	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---")
+}
+
+func numberOrBlank(number int) string {
+	if number == 0 {
+		return ""
+	}
+	return fmt.Sprint(number)
+}
+
+func preferenceMarker(selected bool) string {
+	if selected {
+		return ">"
+	}
+	return " "
+}
+
+func (m reviewModel) preferencesView() string {
+	width := min(max(m.width-8, 36), 60)
+	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
+	header := headerStyle.Background(lipgloss.Color("#303047")).Width(width - 4).Render("Preferences")
+	lineNumberValue := "Off"
+	if m.lineNumber {
+		lineNumberValue = "On"
+	}
+	diffValue := "On"
+	if m.noDiff {
+		diffValue = "Off"
+	}
+	entries := []string{
+		fmt.Sprintf("%s Line numbers          [%s]", preferenceMarker(m.preferenceSelection == 0), lineNumberValue),
+		fmt.Sprintf("%s Diff rendering        [%s]", preferenceMarker(m.preferenceSelection == 1), diffValue),
+	}
+	rows := make([]string, 0, len(entries)+2)
+	rows = append(rows, header)
+	for index, entry := range entries {
+		style := metaStyle.Width(width - 4).Background(lipgloss.Color("#242432"))
+		if index == m.preferenceSelection {
+			style = style.Foreground(lipgloss.Color("#F2F2F8")).Background(lipgloss.Color("#483D70")).Bold(true)
+		}
+		rows = append(rows, style.Render(entry))
+	}
+	rows = append(rows, footerStyle.Width(width-4).Render("Enter toggle  ·  Esc close"))
+	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
+}
+
+func scrollbar(position, maximum, height int) string {
+	if height < 1 {
 		return ""
 	}
 	if maximum == 0 {
-		return strings.Repeat("─", width)
+		return strings.Repeat("│\n", height-1) + "│"
 	}
-	thumbPosition := position * (width - 1) / maximum
-	return strings.Repeat("─", thumbPosition) + "█" + strings.Repeat("─", width-thumbPosition-1)
+	thumbPosition := position * (height - 1) / maximum
+	thumbPosition = min(max(thumbPosition, 0), height-1)
+	return strings.Repeat("│\n", thumbPosition) + "█" + strings.Repeat("\n│", height-thumbPosition-1)
 }
 
 func startTUI(patch []byte, noDiff bool) error {

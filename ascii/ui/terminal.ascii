@@ -33,8 +33,12 @@ feature TerminalInterface
   MUST use Bubble Tea's model-update-view lifecycle for the interactive terminal application.
   MUST provide an initial interactive diff viewer using Bubble Tea, render loaded patch lines with distinct visible colors for additions, deletions, and metadata, support scrolling with arrow keys, j/k, PageUp/PageDown, and mouse wheel, and quit immediately when q is pressed.
   MUST fill addition rows with a muted green background, deletion rows with a muted red background, and metadata rows with a subdued panel background; background fills MUST extend to the terminal width.
+  MUST show a vertical scrollbar at the right edge of the diff viewport, and scrollbar position MUST reflect the visible range and update with scrolling and resize.
+  MUST provide a toggleable line-number setting, enabled by default, showing old/new line numbers when present and no number for synthetic repository labels or patch metadata.
+  MUST provide a centered preferences modal opened with `/`, close it with Escape, and toggle line numbers and diff rendering there; preferences changes are session-local for this initial modal.
   MUST disable interactive diff rendering when the `--no-diff` option is selected while keeping the terminal interface and quit control active.
-  MUST present a deliberate visual hierarchy using a compact header, clearly separated navigation and content panels, and a persistent contextual footer.
+  MUST present a fixed one-row header and fixed one-row contextual footer around the scrolling diff viewport; both MUST remain anchored during scrolling and resize.
+  MUST update the pinned header to identify the file at the top of the visible diff viewport and show its addition/deletion counts.
   MUST use restrained semantic color, readable whitespace, aligned columns, and concise labels; it MUST NOT render placeholder source-code content when no diff is loaded.
   MUST show an actionable empty state that explains how to load or discover repository changes.
   MUST support compact and full-density presentation, transparent background, scrollbar policies, configurable scroll speed, mouse capture, and glyph fallbacks.
@@ -42,11 +46,16 @@ feature TerminalInterface
   MUST use consistent theme tokens for borders, focus, selection, additions, deletions, context, metadata, and errors.
   MUST keep configuration and menu interactions discoverable through a command/menu surface rather than requiring memorized shortcuts.
   MUST render multiple files with a navigable file list and a diff review region.
+  MUST render only the contiguous diff stream without a file-tree pane.
+  MUST replace Git patch preamble lines (`diff --git`, `index`, `---`, `+++`) with one concise filename header per file; these raw preamble lines MUST NOT appear in the interactive view.
+  MUST show separate old-side and new-side line-number columns when line numbers are enabled; deleted lines show only old numbers, added lines show only new numbers, and context lines show both.
+  MUST keep the currently viewed file path and its addition/deletion counts in the pinned top header as the diff scroll position moves between files.
   MUST show discovered repositories as a selectable group with per-repository changed-file counts.
   MUST include repository-relative identity in file rows when multiple repositories are active.
   MUST render unified and split layouts and select automatic layout from terminal dimensions and approved preferences.
   MUST render actual source-provided diff hunks and lines in the focused diff pane.
-  MUST keep the diff pane vertically scrollable and retain the selected file's viewport position while navigating other panes.
+  MUST make each visible diff text row a full-row hover and click-selection target while excluding line-number gutters and metadata rows; hovering updates the selected-row highlight, clicking selects one row, and dragging selects a contiguous range.
+  MUST keep the diff pane vertically scrollable as one contiguous stream of all changed-file patches; scrolling across file boundaries MUST NOT insert blank padding or stop at a file boundary.
   MUST render additions, deletions, context, file paths, and available line numbers with distinct visual treatment.
   MUST NOT substitute explanatory placeholder code for a loaded changeset's real patch content.
   MUST support keyboard operation without requiring a mouse.

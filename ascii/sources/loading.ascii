@@ -35,7 +35,7 @@ feature LoadReviewSources
   MUST discover a repository rooted at the invocation directory and show that repository's Git diff when the directory is within one repository.
   MUST discover immediate child directories containing repositories when the invocation directory is not itself within a repository.
   MUST load a separate working-tree changeset for each discovered child repository and combine them into one multi-repository workspace review.
-  MUST load Git patch content for each changed tracked path and synthesize an added-file diff for untracked text files.
+  MUST load Git patch content for each changed tracked path and synthesize an added-file diff for untracked text files, including untracked files in the invocation directory root as well as descendants.
   MUST preserve unified patch lines, hunk boundaries, old/new line numbers, and addition/deletion/context kinds in the review model.
   MUST support staged and unstaged patch content independently while representing mixed file status once in the file list.
   MUST preserve each repository root and identity on every file/change so identical relative paths in different repositories remain distinct.

@@ -26,6 +26,9 @@ feature ReviewSession
   state review: ReviewState
   state notes: List<domain.types.ReviewNote>
   state preferences: ReviewPreferences
+  state note_draft: ?Text
+  state selected_range: ?LineSelection
+  state notes: List<domain.types.AnchoredReviewNote>
 
   MUST maintain one active file selection that is either absent for an empty changeset or references a file in the changeset.
   MUST support navigation across files and hunks without changing source content.

@@ -50,11 +50,14 @@ func TestRunWorkingTreeIncludesTrackedAndUntracked(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(repo, "added.txt"), []byte("added\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.WriteFile(filepath.Join(repo, "README.md"), []byte("root readme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	patch, err := gitDiff(repo, false, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"tracked.txt", "-old", "+new", "added.txt", "+added"} {
+	for _, expected := range []string{"tracked.txt", "-old", "+new", "added.txt", "+added", "README.md", "+root readme"} {
 		if !strings.Contains(string(patch), expected) {
 			t.Errorf("patch missing %q: %s", expected, patch)
 		}

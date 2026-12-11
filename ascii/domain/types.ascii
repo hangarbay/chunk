@@ -17,6 +17,7 @@ type WorkspaceReview = { root: Text, repositories: List<RepositoryReview> }
 type ReviewNote = { id: Text, repository_root: ?RepositoryRoot, file_path: FilePath, side: Side, start_line: LineNumber, end_line: LineNumber, body: Text, author: Text, reply_to: ?Text }
 type NoteThread = { root: ReviewNote, replies: List<ReviewNote> }
 type LineSelection = { file_path: FilePath, side: Side, start_line: LineNumber, end_line: LineNumber }
+type AnchoredReviewNote = { id: Text, file_path: FilePath, old_start: ?LineNumber, old_end: ?LineNumber, new_start: ?LineNumber, new_end: ?LineNumber, body: Text, reply_to: ?Text }
 
 enum LayoutMode
   Auto
