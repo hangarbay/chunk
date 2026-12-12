@@ -28,9 +28,13 @@ feature MenusAndConfiguration
     Config Resolver composes preferences from ordered ConfigSource values.
 
   MUST provide a discoverable interactive menu for commands, settings, and help.
+  MUST ship the built-in theme catalog with the palette names charmtone-pantera (the default), gruvbox-dark, keanu, kitt, rose-pine, rose-pine-moon, and rose-pine-dawn.
+  MUST define every theme with semantic tokens for chrome, metadata text, additions, deletions, hunk headers, accent, scrollbar track and thumb, selected rows, note-covered rows, hovered rows, and modal fills.
   MUST expose theme, layout, compact mode, line-number, wrapping, transparency, sidebar, agent-note visibility, spacing, context, scrollbar, mouse, and keybinding settings through an interactive settings surface.
   MUST in the initial TUI provide a session-local preferences pane that toggles line-number and diff visibility without persisting settings.
   MUST support transient theme preview and explicit apply/cancel behavior.
+  MUST present themes through a nested picker layer over the preferences pane: activating the theme row opens a picker listing every catalog theme one per row, with the applied theme marked current on its row, up and down moving the selection, and the picker itself rendering in the theme being previewed.
+  MUST preview each theme live as the picker selection moves and apply the selected theme on Enter, and closing the picker or the preferences pane without applying reverts to the last applied theme.
   MUST provide named semantic themes and allow user themes to override semantic tokens.
   MUST support configuration files, command-specific overrides, environment overrides, and session-level overrides.
   MUST store mutable UI/session state separately from declarative configuration.
@@ -42,7 +46,7 @@ feature MenusAndConfiguration
   MUST show when repository configuration is untrusted and require an explicit trust decision before applying it.
   MUST persist settings only after an explicit save action or approved autosave policy.
   MUST use the same theme catalog and visual tokens in menus, dialogs, diff panes, and status areas.
-  MUST provide a usable built-in theme if configuration is absent or unreadable.
+  MUST provide a usable built-in theme if configuration is absent or unreadable, falling back to charmtone-pantera.
 
   operation ResolvePreferences(sources: List<ConfigSource>) -> Preferences
     MUST validate every applied value and report invalid values without silently coercing them.
@@ -53,6 +57,15 @@ feature MenusAndConfiguration
   example invalid-theme
     configuration requests an unavailable theme => UnsupportedTheme is shown and built-in theme remains active.
 
+  example theme-cycle-preview
+    user opens the theme picker and moves the selection down => the picker and the UI render the next catalog theme live as a preview without being applied.
+
+  example theme-preview-revert
+    user presses Escape while previewing a theme => the last applied theme renders again.
+
+  example theme-preview-apply
+    user presses Enter while previewing a theme => the previewing theme becomes the applied theme for the remainder of the session.
+
   example untrusted-repository-config
     repository supplies a theme setting but is not trusted => setting is not applied until the user accepts trust.
 
@@ -60,5 +73,4 @@ feature MenusAndConfiguration
     Choose configuration file format and exact platform-specific paths.
     Choose menu presentation (command palette, hierarchical menu, or both) and quick-entry key.
     Define autosave behavior and conflict handling when multiple config sources change.
-    Define the built-in theme catalog and palette names.
     Define whether custom user palettes support semantic tokens only or arbitrary styling.

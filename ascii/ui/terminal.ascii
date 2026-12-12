@@ -50,7 +50,7 @@ feature TerminalInterface
   MUST render multiple files with a navigable file list and a diff review region.
   MUST render only the contiguous diff stream without a file-tree pane.
   MUST replace Git patch preamble lines (`diff --git`, `index`, `---`, `+++`) with one concise filename header per file; these raw preamble lines MUST NOT appear in the interactive view.
-  MUST show separate old-side and new-side line-number columns when line numbers are enabled; deleted lines show only old numbers, added lines show only new numbers, and context lines show both.
+  MUST show a single shared line-number column when line numbers are enabled: context rows show the new-side number they share with the old side, added rows show the new-side number, and deleted rows fall back to the old-side number; addition, deletion, and context row background colors MUST remain distinct despite the shared column.
   MUST keep the currently viewed file path and its addition/deletion counts in the pinned top header as the diff scroll position moves between files.
   MUST show discovered repositories as a selectable group with per-repository changed-file counts.
   MUST include repository-relative identity in file rows when multiple repositories are active.

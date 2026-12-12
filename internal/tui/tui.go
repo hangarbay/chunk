@@ -9,14 +9,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var (
-	headerStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F2F2F8")).Background(lipgloss.Color("#303047"))
-	addedStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#B8F1D7")).Background(lipgloss.Color("#183B32"))
-	removedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFC0C8")).Background(lipgloss.Color("#482A32"))
-	metaStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#B7B7C9")).Background(lipgloss.Color("#242432"))
-	footerStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#A0A0B8")).Background(lipgloss.Color("#20202C"))
-)
-
 type reviewModel struct {
 	patch               string
 	notes               []reviewNote
@@ -42,6 +34,10 @@ type reviewModel struct {
 	lineNumber          bool
 	showPrefs           bool
 	preferenceSelection int
+	theme               string
+	preview             string
+	showThemePicker     bool
+	themePick           int
 	width               int
 	height              int
 	viewTop             int
@@ -79,7 +75,17 @@ func newReviewModel(patch []byte, noDiff bool) reviewModel {
 	if text != "" {
 		lines = strings.Split(text, "\n")
 	}
-	return reviewModel{patch: string(patch), lines: lines, files: parseReviewFiles(lines), noDiff: noDiff, lineNumber: true, lineNumbers: parseLineNumbers(lines), hoveredRow: -1}
+	return reviewModel{patch: string(patch), lines: lines, files: parseReviewFiles(lines), noDiff: noDiff, lineNumber: true, lineNumbers: parseLineNumbers(lines), hoveredRow: -1, theme: DefaultTheme}
+}
+
+// pal resolves the styles of the live preview, or of the applied theme when
+// nothing is being previewed.
+func (m reviewModel) pal() palette {
+	name := m.theme
+	if m.preview != "" {
+		name = m.preview
+	}
+	return paletteFor(themeByName(name))
 }
 
 func parseReviewFiles(lines []string) []reviewFile {
@@ -175,14 +181,36 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case tea.KeyMsg:
 		m.notice = ""
+		if m.showThemePicker {
+			switch message.String() {
+			case "esc":
+				m.showThemePicker = false
+				m.preview = ""
+			case "up", "k":
+				m.moveThemePick(-1)
+			case "down", "j":
+				m.moveThemePick(1)
+			case "enter", " ":
+				names := ThemeNames()
+				if m.preview != "" {
+					m.theme = m.preview
+				} else {
+					m.theme = names[m.themePick]
+				}
+				m.preview = ""
+				m.showThemePicker = false
+			}
+			return m, nil
+		}
 		if m.showPrefs {
 			switch message.String() {
 			case "esc", "/":
+				m.preview = ""
 				m.showPrefs = false
 			case "up", "k":
-				m.preferenceSelection = 0
+				m.preferenceSelection = max(0, m.preferenceSelection-1)
 			case "down", "j":
-				m.preferenceSelection = 1
+				m.preferenceSelection = min(2, m.preferenceSelection+1)
 			case "enter", " ":
 				m.togglePreference(m.preferenceSelection)
 			}
@@ -799,7 +827,19 @@ func (m *reviewModel) togglePreference(index int) {
 		m.lineNumber = !m.lineNumber
 	case 1:
 		m.noDiff = !m.noDiff
+	case 2:
+		m.showThemePicker = true
+		m.themePick = themeIndex(m.theme)
+		m.preview = ThemeNames()[m.themePick]
 	}
+}
+
+// moveThemePick steps the picker cursor and previews that theme live; the
+// preview applies only on Enter and reverts when the picker closes.
+func (m *reviewModel) moveThemePick(delta int) {
+	names := ThemeNames()
+	m.themePick = (m.themePick + delta + len(names)) % len(names)
+	m.preview = names[m.themePick]
 }
 
 func (m *reviewModel) scrollBy(delta int) {
@@ -877,9 +917,34 @@ func (m reviewModel) View() string {
 		return m.overlayModal(base, m.threadActionsView())
 	}
 	if m.showPrefs {
-		return m.overlayModal(base, m.preferencesView())
+		base = m.overlayModal(base, m.preferencesView())
+		if m.showThemePicker {
+			base = m.overlayModal(base, m.themePickerView())
+		}
+		return base
 	}
 	return base
+}
+
+func (m reviewModel) themePickerView() string {
+	width := min(max(m.width-8, 36), 60)
+	p := m.pal()
+	rows := []string{p.pill.Render("Themes")}
+	for index, name := range ThemeNames() {
+		text := preferenceMarker(index == m.themePick) + " " + name
+		if name == m.theme {
+			gap := max(1, (width-4)-lipgloss.Width(text)-len("current"))
+			text += strings.Repeat(" ", gap) + "current"
+		}
+		style := p.meta.Width(width - 4).MaxWidth(width - 4).MaxHeight(1)
+		if index == m.themePick {
+			style = style.Foreground(p.headerFg).Background(p.selected).Bold(true)
+		}
+		rows = append(rows, style.Render(text))
+	}
+	rows = append(rows, p.footer.Width(width-4).Render("↑/↓ preview · enter apply · esc cancel"))
+	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(p.accent).Background(p.PanelBg)
+	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
 }
 
 func (m reviewModel) commentComposerView() string {
@@ -896,13 +961,14 @@ func (m reviewModel) commentComposerView() string {
 		start, end := orderedRange(m.selectionStart, m.selectionEnd)
 		selection = fmt.Sprintf("Selected lines %d-%d", start+1, end+1)
 	}
+	p := m.pal()
 	rows := []string{
-		headerStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(title),
-		metaStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(selection),
-		addedStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(strings.ReplaceAll(m.noteDraft, "\n", "↵ ") + "▏"),
-		footerStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render("Ctrl+S save  ·  Enter newline  ·  Esc cancel"),
+		p.pill.Render(title),
+		p.meta.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(selection),
+		p.added.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(strings.ReplaceAll(m.noteDraft, "\n", "↵ ") + "▏"),
+		p.footer.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render("Ctrl+S save  ·  Enter newline  ·  Esc cancel"),
 	}
-	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
+	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(p.accent).Background(p.PanelBg)
 	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
 }
 
@@ -940,6 +1006,7 @@ func (m reviewModel) reviewView() string {
 
 func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 	var output strings.Builder
+	p := m.pal()
 	fileLabel := "No file"
 	additions, deletions := 0, 0
 	if len(m.files) > 0 {
@@ -947,19 +1014,26 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 		fileLabel = file.path
 		additions, deletions = file.additions, file.deletions
 	}
-	headerText := fmt.Sprintf(" %s  +%d  -%d", fileLabel, additions, deletions)
+	statsRight := p.addsStat.Render(fmt.Sprintf("+%d", additions)) + p.gap.Render(" ") + p.delsStat.Render(fmt.Sprintf("-%d", deletions))
+	statsGap := width - 2 - lipgloss.Width(" "+fileLabel) - lipgloss.Width(statsRight)
+	var headerText string
+	if statsGap > 0 {
+		headerText = " " + fileLabel + strings.Repeat(" ", statsGap) + statsRight
+	} else {
+		headerText = " " + fileLabel + "  " + statsRight
+	}
 	visibleLines := m.pageSize()
 	if m.height > 0 {
 		visibleLines = max(m.height-2, 1)
 	}
-	output.WriteString(headerStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(headerText))
+	output.WriteString(p.header.Width(width).MaxWidth(width).MaxHeight(1).Render(headerText))
 	output.WriteByte('\n')
 	contentWidth := max(width-scrollbarWidth, 1)
 	var contentLines []string
 	if m.noDiff {
-		contentLines = []string{metaStyle.Width(contentWidth).Render("Diff rendering disabled.")}
+		contentLines = []string{p.meta.Width(contentWidth).Render("Diff rendering disabled.")}
 	} else if len(m.lines) == 0 {
-		contentLines = []string{metaStyle.Width(contentWidth).Render("No changes to review.")}
+		contentLines = []string{p.meta.Width(contentWidth).Render("No changes to review.")}
 	} else {
 		for index := m.scroll; index < len(m.lines) && len(contentLines) < visibleLines; index++ {
 			line := m.lines[index]
@@ -971,13 +1045,13 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 				}
 				continue
 			}
-			contentLines = append(contentLines, m.renderDiffLine(index, line, styleForDiffLine(line)).Width(contentWidth).MaxWidth(contentWidth).MaxHeight(1).Render())
+			contentLines = append(contentLines, m.renderDiffLine(index, line, m.styleForDiffLine(line)).Width(contentWidth).MaxWidth(contentWidth).MaxHeight(1).Render())
 			for _, note := range m.notes {
 				if note.replyTo == "" && note.end == index {
-					contentLines = append(contentLines, renderNote(note, width-scrollbarWidth))
+					contentLines = append(contentLines, m.renderNote(note, width-scrollbarWidth))
 					for _, reply := range m.notes {
 						if reply.replyTo == note.id {
-							contentLines = append(contentLines, renderReply(reply, width-scrollbarWidth))
+							contentLines = append(contentLines, m.renderReply(reply, width-scrollbarWidth))
 						}
 					}
 				}
@@ -988,11 +1062,11 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 		contentLines = contentLines[:visibleLines]
 	}
 	if wide {
-		scrollbarLines := strings.Split(scrollbar(m.scroll, m.maxScroll(), visibleLines), "\n")
+		scrollbarLines := strings.Split(m.scrollbar(m.scroll, m.maxScroll(), visibleLines), "\n")
 		for index, line := range contentLines {
 			output.WriteString(line)
 			if index < len(scrollbarLines) {
-				output.WriteString(footerStyle.Render(scrollbarLines[index]))
+				output.WriteString(scrollbarLines[index])
 			}
 			output.WriteByte('\n')
 		}
@@ -1022,25 +1096,26 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 	if m.notice != "" {
 		footer = m.notice
 	}
-	output.WriteString(footerStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(footer))
+	output.WriteString(p.footer.Width(width).MaxWidth(width).MaxHeight(1).Render(footer))
 	return output.String()
 }
 
 func (m reviewModel) renderedFilenameRow(fileStart int, filename string, width int) string {
-	style := headerStyle.Width(width).MaxWidth(width).MaxHeight(1)
+	p := m.pal()
+	style := p.header.Width(width).MaxWidth(width).MaxHeight(1)
 	if m.hoveredRow == fileStart {
-		style = style.Background(lipgloss.Color("#3A3A50"))
+		style = style.Background(p.hover)
 	}
 	return style.Render(" " + filename)
 }
 
-func renderNote(note reviewNote, width int) string {
+func (m reviewModel) renderNote(note reviewNote, width int) string {
 	label := fmt.Sprintf("Comment L%d-L%d R%d-R%d", note.oldStart, note.oldEnd, note.newStart, note.newEnd)
-	return metaStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(label + ": " + sanitizeNote(note.body))
+	return m.pal().meta.Width(width).MaxWidth(width).MaxHeight(1).Render(label + ": " + sanitizeNote(note.body))
 }
 
-func renderReply(note reviewNote, width int) string {
-	return metaStyle.Width(width).MaxWidth(width).MaxHeight(1).Render("  ↳ " + sanitizeNote(note.body))
+func (m reviewModel) renderReply(note reviewNote, width int) string {
+	return m.pal().meta.Width(width).MaxWidth(width).MaxHeight(1).Render("  ↳ " + sanitizeNote(note.body))
 }
 
 func sanitizeNote(body string) string {
@@ -1052,16 +1127,17 @@ func sanitizeNote(body string) string {
 	}, body)
 }
 
-func styleForDiffLine(line string) lipgloss.Style {
+func (m reviewModel) styleForDiffLine(line string) lipgloss.Style {
+	p := m.pal()
 	switch {
 	case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
-		return addedStyle
+		return p.added
 	case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
-		return removedStyle
+		return p.removed
 	case strings.HasPrefix(line, "@@"):
-		return headerStyle
+		return p.hunk
 	default:
-		return metaStyle
+		return p.meta
 	}
 }
 
@@ -1088,6 +1164,7 @@ func fileHeaderAt(lines []string, index int) string {
 }
 
 func (m reviewModel) renderDiffLine(index int, line string, style lipgloss.Style) lipgloss.Style {
+	p := m.pal()
 	selected := selectionIncludesLine(m.selectionActive, m.selectionStart, m.selectionEnd, index)
 	hovered := m.hoveredRow == index
 	if !isDiffContentLine(line) {
@@ -1097,20 +1174,22 @@ func (m reviewModel) renderDiffLine(index int, line string, style lipgloss.Style
 	switch {
 	case selected:
 		marker = "▌"
-		style = style.Background(lipgloss.Color("#483D70"))
+		style = style.Background(p.selected)
 	case noteCoversLine(m.notes, index):
 		marker = "✓"
-		style = style.Background(lipgloss.Color("#2E4361"))
+		style = style.Background(p.noted)
 	case hovered:
-		style = style.Background(lipgloss.Color("#3A3A50"))
+		style = style.Background(p.hover)
 	}
 	if !m.lineNumber {
 		return style.SetString(marker + line)
 	}
 	numbers := m.lineNumbers[index]
-	oldNumber := numberOrBlank(numbers.old)
-	newNumber := numberOrBlank(numbers.new)
-	return style.SetString(fmt.Sprintf("%s%4s %4s %s", marker, oldNumber, newNumber, line[1:]))
+	number := numbers.new
+	if number == 0 {
+		number = numbers.old
+	}
+	return style.SetString(fmt.Sprintf("%s%4s %s", marker, numberOrBlank(number), line[1:]))
 }
 
 func selectionIncludesLine(active bool, start, end, line int) bool {
@@ -1160,24 +1239,25 @@ func (m reviewModel) threadActionsView() string {
 		body = sanitizeNote(strings.ReplaceAll(note.body, "\n", "↵ "))
 	}
 	entries := []string{"Edit (e)", "Reply (r)", "Delete (d)"}
+	p := m.pal()
 	rows := []string{
 		title,
-		metaStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(body),
+		p.meta.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(body),
 	}
 	for index, entry := range entries {
-		style := metaStyle.Width(width - 4).Background(lipgloss.Color("#242432"))
+		style := p.meta.Width(width - 4)
 		if index == m.threadAction {
-			style = style.Foreground(lipgloss.Color("#F2F2F8")).Background(lipgloss.Color("#483D70")).Bold(true)
+			style = style.Foreground(p.headerFg).Background(p.selected).Bold(true)
 		}
 		rows = append(rows, style.Render(fmt.Sprintf("%s %s", preferenceMarker(index == m.threadAction), entry)))
 	}
-	rows = append(rows, footerStyle.Width(width-4).Render("Enter run  ·  e/r/d  ·  Esc close"))
+	rows = append(rows, p.footer.Width(width-4).Render("Enter run  ·  e/r/d  ·  Esc close"))
 	for index, row := range rows {
 		if index == 0 {
-			rows[index] = headerStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(row)
+			rows[index] = p.header.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(row)
 		}
 	}
-	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
+	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(p.accent).Background(p.PanelBg)
 	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
 }
 
@@ -1190,8 +1270,9 @@ func replyCountLabel(replies int) string {
 
 func (m reviewModel) preferencesView() string {
 	width := min(max(m.width-8, 36), 60)
-	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
-	header := headerStyle.Background(lipgloss.Color("#303047")).Width(width - 4).Render("Preferences")
+	p := m.pal()
+	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(p.accent).Background(p.PanelBg)
+	header := p.header.Width(width - 4).Render("Preferences")
 	lineNumberValue := "Off"
 	if m.lineNumber {
 		lineNumberValue = "On"
@@ -1200,33 +1281,52 @@ func (m reviewModel) preferencesView() string {
 	if m.noDiff {
 		diffValue = "Off"
 	}
+	themeValue := m.theme
+	if m.preview != "" {
+		themeValue = m.preview
+	}
 	entries := []string{
-		fmt.Sprintf("%s Line numbers          [%s]", preferenceMarker(m.preferenceSelection == 0), lineNumberValue),
-		fmt.Sprintf("%s Diff rendering        [%s]", preferenceMarker(m.preferenceSelection == 1), diffValue),
+		fmt.Sprintf("%s Line numbers     [%s]", preferenceMarker(m.preferenceSelection == 0), lineNumberValue),
+		fmt.Sprintf("%s Diff rendering   [%s]", preferenceMarker(m.preferenceSelection == 1), diffValue),
+		fmt.Sprintf("%s Theme              [%s]", preferenceMarker(m.preferenceSelection == 2), themeValue),
 	}
 	rows := make([]string, 0, len(entries)+2)
 	rows = append(rows, header)
 	for index, entry := range entries {
-		style := metaStyle.Width(width - 4).Background(lipgloss.Color("#242432"))
+		style := p.meta.Width(width - 4)
 		if index == m.preferenceSelection {
-			style = style.Foreground(lipgloss.Color("#F2F2F8")).Background(lipgloss.Color("#483D70")).Bold(true)
+			style = style.Foreground(p.headerFg).Background(p.selected).Bold(true)
 		}
 		rows = append(rows, style.Render(entry))
 	}
-	rows = append(rows, footerStyle.Width(width-4).Render("Enter toggle  ·  Esc close"))
+	rows = append(rows, p.footer.Width(width-4).Render("Enter select · Esc close"))
 	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
 }
 
-func scrollbar(position, maximum, height int) string {
+// scrollbar draws a twig-style track: dim │ cells with a bold ┃ thumb sized
+// to the visible fraction of the document and placed by scroll offset.
+func (m reviewModel) scrollbar(position, maximum, height int) string {
 	if height < 1 {
 		return ""
 	}
-	if maximum == 0 {
-		return strings.Repeat("│\n", height-1) + "│"
+	p := m.pal()
+	track := p.track.Render("│")
+	thumb := p.thumb.Render("┃")
+	if maximum <= 0 {
+		return strings.Repeat(track+"\n", height-1) + track
 	}
-	thumbPosition := position * (height - 1) / maximum
-	thumbPosition = min(max(thumbPosition, 0), height-1)
-	return strings.Repeat("│\n", thumbPosition) + "█" + strings.Repeat("\n│", height-thumbPosition-1)
+	total := maximum + height
+	thumbLen := max(1, height*height/total)
+	off := min(max(position, 0), maximum)
+	thumbStart := off * (height - thumbLen) / maximum
+	rows := make([]string, height)
+	for index := range rows {
+		rows[index] = track
+		if index >= thumbStart && index < thumbStart+thumbLen {
+			rows[index] = thumb
+		}
+	}
+	return strings.Join(rows, "\n")
 }
 
 func Start(patch []byte, noDiff bool, reload func() ([]byte, error)) error {

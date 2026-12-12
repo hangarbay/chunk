@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 )
 
@@ -124,12 +125,12 @@ func TestReviewModelLineNumbersAndPreferences(t *testing.T) {
 	model.width = 100
 	model.height = 8
 	view := model.View()
-	if !strings.Contains(view, "1      old") || !strings.Contains(view, "│") {
+	if !strings.Contains(view, "1 old") || !strings.Contains(view, "1 new") || !strings.Contains(view, "│") {
 		t.Fatalf("line-number gutter or right scrollbar missing: %q", view)
 	}
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
 	model = updated.(reviewModel)
-	if strings.Contains(model.View(), "1      old") {
+	if strings.Contains(model.View(), "1 old") {
 		t.Fatal("line number gutter remained after toggle")
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
@@ -171,15 +172,26 @@ func TestReviewModelStreamsFilesWithoutBlankPadding(t *testing.T) {
 	}
 }
 
-func TestReviewModelRendersOldAndNewLineNumbers(t *testing.T) {
+func TestReviewModelRendersSharedLineNumberColumn(t *testing.T) {
 	patch := "diff --git a/file.go b/file.go\n--- a/file.go\n+++ b/file.go\n@@ -10,3 +20,3 @@\n context\n-deleted\n+added\n tail"
 	model := newReviewModel([]byte(patch), false)
 	model.width = 90
 	view := model.View()
-	for _, expected := range []string{"10   20 context", "11      deleted", "     21 added", "12   22 tail"} {
+	for _, expected := range []string{"   20 context", "   11 deleted", "   21 added", "   22 tail"} {
 		if !strings.Contains(view, expected) {
 			t.Errorf("view missing %q: %q", expected, view)
 		}
+	}
+	if strings.Contains(view, "10   20") || strings.Contains(view, "11   ") {
+		t.Errorf("view still renders two line-number columns: %q", view)
+	}
+	removed := lipgloss.NewStyle().Foreground(lipgloss.Color("#FFC0C8")).Background(lipgloss.Color("#482A32")).Render("   11 deleted")
+	if !strings.Contains(view, removed) {
+		t.Errorf("deleted row lost its removal color: %q", view)
+	}
+	added := lipgloss.NewStyle().Foreground(lipgloss.Color("#B8F1D7")).Background(lipgloss.Color("#183B32")).Render("   21 added")
+	if !strings.Contains(view, added) {
+		t.Errorf("added row lost its addition color: %q", view)
 	}
 }
 
@@ -668,14 +680,16 @@ func TestReviewModelCurrentFileSummary(t *testing.T) {
 	model.width = 120
 	model.height = 12
 	view := model.View()
-	if strings.Contains(view, "Files (2)") || !strings.Contains(view, "first.go  +2  -1") {
+	headerRow := strings.TrimRight(ansi.Strip(strings.Split(view, "\n")[0]), " ")
+	if strings.Contains(view, "Files (2)") || !strings.HasPrefix(headerRow, " first.go") || !strings.HasSuffix(headerRow, "+2 -1") {
 		t.Fatalf("view should contain diff header without file tree: %q", view)
 	}
 	model.scroll = model.files[1].start
 	model.viewTop = model.scroll
 	model.updateCurrentFile()
 	view = model.View()
-	if !strings.Contains(view, "second.go  +1  -1") || !strings.Contains(view, "second.go") {
+	headerRow = strings.TrimRight(ansi.Strip(strings.Split(view, "\n")[0]), " ")
+	if !strings.HasPrefix(headerRow, " second.go") || !strings.HasSuffix(headerRow, "+1 -1") {
 		t.Fatalf("header did not follow current file while scrolling: %q", view)
 	}
 }
