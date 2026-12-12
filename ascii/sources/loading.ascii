@@ -39,7 +39,8 @@ feature LoadReviewSources
   MUST preserve unified patch lines, hunk boundaries, old/new line numbers, and addition/deletion/context kinds in the review model.
   MUST support staged and unstaged patch content independently while representing mixed file status once in the file list.
   MUST preserve each repository root and identity on every file/change so identical relative paths in different repositories remain distinct.
-  MUST NOT recursively scan into a discovered repository to discover nested repositories unless the user explicitly enables nested repository discovery.
+  MUST NOT recursively scan into a discovered repository to discover nested repositories unless the user explicitly enables nested repository discovery through the `--nested` flag.
+  MUST apply nested discovery only to eligible working-tree loads (the default invocation and a review subcommand without revisions), walking at most six directory levels per loaded repository, skipping `.git` internals, dependency caches such as `node_modules` and `vendor`, build output such as `dist`, hidden directories, and symbolic links, and continuing past unreadable directories.
   MUST exclude directories that are not repositories and report inaccessible child directories without aborting other repositories.
   MUST allow users to select/filter repositories and files in the aggregate review.
   MUST provide an explicit repository selection override for ambiguous roots and nested repositories.
@@ -103,7 +104,7 @@ feature LoadReviewSources
     current directory is /work and immediate children service-a and service-b are repositories => show one aggregate review with repository-qualified changes from both.
 
   example invocation-with-nested-repository
-    /work/service contains a nested repository /work/service/vendor/plugin => discover /work/service only by default; include plugin only when nested discovery is explicitly enabled or selected.
+    /work/service contains a nested repository /work/service/vendor/plugin => discover /work/service only by default; run Chunk with `--nested` to also load plugin's changeset in the same aggregate.
 
   example untracked-file
     tracked modifications plus one untracked text file => Changeset includes both tracked changes and the untracked file.
@@ -115,4 +116,4 @@ feature LoadReviewSources
     Define source-specific limits for binary, symlink, submodule, oversized, and inaccessible files, plus GitHub pagination/rate-limit handling.
     Define symlink, binary, huge-file, submodule, and permission-denied behavior.
     Define watch polling/event semantics, debounce, and error recovery.
-    Confirm whether discovery includes grandchildren and how a user explicitly includes nested repositories.
+    Nested discovery is explicit via `--nested`, includes grandchild repositories within the six-level depth cap, and orders aggregates containing-repository first, then dependencies sorted by path.

@@ -24,6 +24,10 @@ feature CommandLine
   MUST provide help and version output.
   MUST make the backend-first default invocation load the current Git working-tree diff, render it as unified patch text, write it to standard output, and exit without starting a TUI.
   MUST select the invocation directory's repository when inside a repository; otherwise aggregate immediate child repositories, preserving repository identity in static output.
+  MUST provide an off-by-default `--nested` option; when enabled, working-tree loads MUST also discover repositories nested inside each loaded repository, subject to the traversal bounds declared by sources.loading.
+  MUST concatenate per-repository changesets in path order with the containing repository first, prefixing each non-empty changeset with a `# Repository:` header naming the repository relative to the invocation directory (or its basename for the containing repository).
+  MUST make `chunk diff` with no revisions behave like the equivalent default working-tree invocation, aggregating discovered repositories when the invocation directory is outside any repository.
+  MUST scope revision-targeted `diff` and `show` loading to the nearest repository enclosing the invocation directory and report a distinct error when no repository is present.
   MUST return success with empty output when no changes exist, and return non-zero with a diagnostic on standard error for source or rendering failures.
   MUST support explicit patch input from standard input and direct two-file comparison as backend-first source modes.
   MUST support an interactive Git diff command and direct two-file/patch review.
@@ -31,6 +35,11 @@ feature CommandLine
   MUST return non-zero status for invalid arguments, source failures, and rendering failures.
   MUST keep help and version commands independent of repository discovery.
   MUST provide commands for diff, show, log, status, open, patch, pager, difftool, stash show, remote review, session, daemon, markup, skill, update, completion, and feedback.
+  MUST route `chunk diff` and `chunk show` as review subcommands matching Hunk's argument shape: `diff [target] [-- <pathspec...>]`, `diff <from> <to>`, `diff --staged [-- <pathspec...>]`, and `show [target] [-- <pathspec...>]`, each loading the corresponding Git changeset and opening the interactive review unless static output is requested.
+  MUST treat `--` inside review subcommands as the end of revisions and the start of pathspecs, and MUST default `show` to HEAD.
+  MUST accept `--static`, `--no-diff`, and `--help` inside review subcommands, and MUST keep the existing flag-only invocation unchanged.
+  MUST reject more revisions than a subcommand supports, `--staged` combined with revisions or used with `show`, and unknown options in review subcommands with a non-zero exit and a diagnostic on standard error.
+  MUST require a Git repository for review subcommands and report a distinct diagnostic when the invocation directory is not inside one; invalid revisions MUST surface Git's explanation unchanged.
   MUST support static and versioned JSON status output, browser review, remote pull-request/commit/comparison selection, and Git/Jujutsu/Sapling pager entry points.
   MUST provide versioned machine-readable review/session output and keep raw patch inclusion opt-in.
   MUST provide shell completion and machine-readable command help for supported shells.
