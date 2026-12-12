@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -358,6 +359,34 @@ func TestReviewModelDragCommentsAtEndOfSelection(t *testing.T) {
 	}
 }
 
+func TestReviewModelRowsNeverWrapPastViewport(t *testing.T) {
+	long := "+" + strings.Repeat("word ", 120)
+	patch := "diff --git a/file.go b/file.go\n@@ -1 +1 @@\n" + long + "\n context"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 80
+	model.height = 12
+	model.selectionStart = 2
+	model.selectionEnd = 2
+	model.selectionActive = true
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	for _, character := range strings.Repeat("note body ", 40) {
+		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+		model = updated.(reviewModel)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	rows := strings.Split(model.View(), "\n")
+	if len(rows) != model.height {
+		t.Fatalf("rendered view used %d physical rows, want terminal height %d", len(rows), model.height)
+	}
+	for index, row := range rows {
+		if lipgloss.Width(row) > model.width {
+			t.Fatalf("row %d exceeds terminal width: %d columns", index, lipgloss.Width(row))
+		}
+	}
+}
+
 func TestReviewModelComposerOverlaysDiff(t *testing.T) {
 	patch := "diff --git a/file.go b/file.go\n@@ -1,4 +1,4 @@\n first\n second\n-third\n+fourth\n fifth"
 	model := newReviewModel([]byte(patch), false)
@@ -485,6 +514,70 @@ func TestReviewModelFocusedCommentDeletion(t *testing.T) {
 	}
 }
 
+func TestReviewModelPreferencesOverlaysDiff(t *testing.T) {
+	patch := " one\n two\n three\n four\n five\n six\n seven\n eight"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 16
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	model = updated.(reviewModel)
+	rows := strings.Split(model.View(), "\n")
+	if len(rows) != model.height {
+		t.Fatalf("preferences overlay changed row count: %d", len(rows))
+	}
+	if !strings.Contains(model.View(), "Preferences") {
+		t.Fatal("preferences modal missing")
+	}
+	if !strings.Contains(strings.Join(rows[:4], "\n"), "one") {
+		t.Fatal("diff rows must stay visible behind the preferences modal")
+	}
+}
+
+func TestReviewModelFillsViewportAcrossPreambleHeavyFiles(t *testing.T) {
+	var patch strings.Builder
+	for index := 0; index < 8; index++ {
+		fmt.Fprintf(&patch, "diff --git a/file%d.go b/file%d.go\nindex abc..def 100644\n--- a/file%d.go\n+++ b/file%d.go\n@@ -1 +1 @@\n+added %d\n", index, index, index, index, index)
+	}
+	model := newReviewModel([]byte(strings.TrimSuffix(patch.String(), "\n")), false)
+	model.width = 80
+	model.height = 12
+	visible := strings.Split(model.View(), "\n")
+	if len(visible) != model.height {
+		t.Fatalf("view rows = %d, want %d", len(visible), model.height)
+	}
+	for index := 1; index < model.height-1; index++ {
+		if strings.TrimSpace(stripANSI(visible[index])) == "" {
+			t.Fatalf("viewport row %d is blank padding at scroll 0: %q", index, visible[index])
+		}
+	}
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+	model = updated.(reviewModel)
+	ended := strings.Split(model.View(), "\n")
+	for index := 1; index < model.height-1; index++ {
+		if strings.TrimSpace(stripANSI(ended[index])) == "" {
+			t.Fatalf("viewport row %d is blank padding at max scroll %d: %q", index, model.scroll, ended[index])
+		}
+	}
+}
+
+func stripANSI(value string) string {
+	var out strings.Builder
+	inEscape := false
+	for _, character := range value {
+		switch {
+		case inEscape:
+			if character == 'm' {
+				inEscape = false
+			}
+		case character == '\x1b':
+			inEscape = true
+		default:
+			out.WriteRune(character)
+		}
+	}
+	return out.String()
+}
+
 func TestReviewModelRowHoverAndGutterExclusion(t *testing.T) {
 	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n@@ -1 +1 @@\n-old\n+new"), false)
 	model.width = 100
@@ -600,5 +693,201 @@ func TestReviewModelScrollBoundsAndResize(t *testing.T) {
 	model = updated.(reviewModel)
 	if model.scroll != 0 {
 		t.Fatalf("scroll after resize = %d, want 0", model.scroll)
+	}
+}
+
+func reviewedModelWithComment(t *testing.T, body string) reviewModel {
+	t.Helper()
+	patch := "diff --git a/file.go b/file.go\n@@ -1,5 +1,5 @@\n first\n second\n-third\n+fourth\n fifth"
+	model := newReviewModel([]byte(patch), false)
+	model.width = 100
+	model.height = 16
+	model.scroll = 1
+	model.viewTop = 1
+	model.selectionStart = 2
+	model.selectionEnd = 4
+	model.selectionActive = true
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	for _, character := range body {
+		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{character}})
+		model = updated.(reviewModel)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if len(model.notes) != 1 {
+		t.Fatalf("seed comment was not saved: %#v", model.notes)
+	}
+	return model
+}
+
+func TestReviewModelClickCommentOpensActionsModal(t *testing.T) {
+	model := reviewedModelWithComment(t, "x")
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	if !model.threadActionsActive || model.selectedNote != "note-1" {
+		t.Fatalf("clicking a finalized comment must focus the thread and open the actions modal: %#v", model)
+	}
+	view := model.View()
+	for _, text := range []string{"Comment L3-L5", "Edit", "Reply", "Delete", "Esc close"} {
+		if !strings.Contains(view, text) {
+			t.Fatalf("actions modal missing %q: %q", text, view)
+		}
+	}
+	rows := strings.Split(view, "\n")
+	if len(rows) != model.height {
+		t.Fatalf("actions modal changed row count: %d", len(rows))
+	}
+	if !strings.Contains(strings.Join(rows[:3], "\n"), "first") {
+		t.Fatal("diff rows must stay visible behind the actions modal")
+	}
+	if lipgloss.Width(model.threadActionsView()) >= lipgloss.Width(model.commentComposerView()) {
+		t.Fatal("actions modal must be visibly narrower than the comment composer")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(reviewModel)
+	if model.threadActionsActive || model.selectedNote != "note-1" {
+		t.Fatal("escape must close the actions modal and keep the thread focused")
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 5})
+	model = updated.(reviewModel)
+	if !model.threadActionsActive || model.selectedNote != "note-1" {
+		t.Fatalf("clicking a saved note row must open its actions modal: %#v", model)
+	}
+}
+
+func TestReviewModelThreadActionsModalEdit(t *testing.T) {
+	model := reviewedModelWithComment(t, "x")
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if len(model.notes) != 2 {
+		t.Fatalf("seed reply was not saved: %#v", model.notes)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	if !strings.Contains(model.View(), "1 reply") {
+		t.Fatalf("actions modal must summarize the thread: %q", model.View())
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	model = updated.(reviewModel)
+	if !model.composerActive || model.editingNoteID != "note-1" || model.noteDraft != "x" {
+		t.Fatalf("edit must prefill the composer with the body: %#v", model)
+	}
+	if !strings.Contains(model.View(), "Edit comment") {
+		t.Fatal("composer must be titled as an edit")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if model.notes[0].body != "xz" || model.notes[0].start != 2 || model.notes[0].end != 4 || len(model.notes) != 2 {
+		t.Fatalf("edit must update the body in place and keep anchor and replies: %#v", model.notes)
+	}
+	if !strings.Contains(model.View(), "xz") {
+		t.Fatal("rendered note row must show the edited body")
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if model.notes[0].body != "xz" {
+		t.Fatalf("an empty draft must discard the edit and keep the original body: %#v", model.notes[0])
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a', 'b', 'c'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(reviewModel)
+	if model.notes[0].body != "xz" || model.editingNoteID != "" {
+		t.Fatalf("canceling an edit must discard changes: %#v", model.notes[0])
+	}
+}
+
+func TestReviewModelThreadActionsModalKeyboard(t *testing.T) {
+	model := reviewedModelWithComment(t, "note")
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	if !model.threadActionsActive {
+		t.Fatal("enter on a focused comment must open the actions modal")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	model = updated.(reviewModel)
+	if model.threadAction != 1 {
+		t.Fatalf("down must move the focused action: %#v", model)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	if !model.composerActive || model.replyParent != "note-1" {
+		t.Fatalf("enter must run the focused action: %#v", model)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	if !model.threadActionsActive {
+		t.Fatal("enter must reopen the actions modal")
+	}
+	updated, command := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	model = updated.(reviewModel)
+	if model.threadActionsActive || command != nil {
+		t.Fatal("q must close the actions modal without quitting")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	model = updated.(reviewModel)
+	if len(model.notes) != 0 || model.threadActionsActive {
+		t.Fatalf("d in the modal must delete the thread: notes=%d modal=%t", len(model.notes), model.threadActionsActive)
+	}
+	if strings.Contains(model.View(), "✓") {
+		t.Fatal("deleting from the modal must lift the finalized marker")
+	}
+}
+
+func TestReviewModelThreadActionsModalMouseActions(t *testing.T) {
+	model := reviewedModelWithComment(t, "keep")
+	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 50, Y: 8})
+	model = updated.(reviewModel)
+	if !model.composerActive || model.replyParent != "note-1" || model.threadActionsActive {
+		t.Fatalf("clicking the Reply action row must open the reply composer: %#v", model)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if len(model.notes) != 2 {
+		t.Fatalf("reply from the modal was not saved: %#v", model.notes)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 5, Y: 15})
+	model = updated.(reviewModel)
+	if model.threadActionsActive || len(model.notes) != 2 {
+		t.Fatalf("clicking outside the modal must dismiss it unchanged: %#v", model)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 50, Y: 9})
+	model = updated.(reviewModel)
+	if len(model.notes) != 0 || model.threadActionsActive || model.selectedNote != "" {
+		t.Fatalf("clicking the Delete action row must remove the thread and its replies: notes=%d modal=%t focus=%q", len(model.notes), model.threadActionsActive, model.selectedNote)
+	}
+	if strings.Contains(model.View(), "✓") {
+		t.Fatal("deleting from the modal must lift the finalized marker")
 	}
 }

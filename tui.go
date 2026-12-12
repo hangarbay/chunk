@@ -27,6 +27,9 @@ type reviewModel struct {
 	selectedNote        string
 	hoveredRow          int
 	composerActive      bool
+	threadActionsActive bool
+	threadAction        int
+	editingNoteID       string
 	replyParent         string
 	lines               []string
 	lineNumbers         []diffLineNumbers
@@ -164,6 +167,9 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	if key, ok := message.(tea.KeyMsg); ok && m.composerActive {
 		return m.updateComposer(key)
 	}
+	if key, ok := message.(tea.KeyMsg); ok && m.threadActionsActive {
+		return m.updateThreadActions(key)
+	}
 	switch message := message.(type) {
 	case tea.KeyMsg:
 		if m.showPrefs {
@@ -208,6 +214,8 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.noteDraft = ""
 				m.replyParent = ""
 				m.composerActive = true
+			} else if m.selectedNote != "" {
+				m.openThreadActions()
 			}
 		case "shift+up", "shift+k":
 			if m.selectionActive {
@@ -220,6 +228,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		case "escape":
 			m.selectionActive = false
 			m.selectedNote = ""
+			m.threadActionsActive = false
 		case "r":
 			if note := m.selectedNoteAtScroll(); note != nil {
 				m.replyParent = note.id
@@ -247,6 +256,10 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if m.showPrefs || m.composerActive {
 			return m, nil
 		}
+		if m.threadActionsActive {
+			m.handleThreadActionsMouse(message)
+			return m, nil
+		}
 		switch message.Button {
 		case tea.MouseButtonWheelUp:
 			m.scrollBy(-3)
@@ -268,12 +281,19 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 					if id := noteIDAtLine(m.notes, row); id != "" {
 						m.selectedNote = id
 						m.selectionActive = false
+						m.openThreadActions()
 						break
 					}
 					m.selectedNote = ""
 					m.selectionStart = row
 					m.selectionEnd = row
 					m.selectionActive = true
+					break
+				}
+				if id := m.noteThreadAtMouseY(message.Y); id != "" {
+					m.selectedNote = id
+					m.selectionActive = false
+					m.openThreadActions()
 				}
 			case tea.MouseActionRelease:
 				if !m.selectionActive {
@@ -409,13 +429,17 @@ func (m reviewModel) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyEsc:
 		m.composerActive = false
 		m.replyParent = ""
+		m.editingNoteID = ""
 		m.noteDraft = ""
 	case tea.KeyCtrlS:
-		if strings.TrimSpace(m.noteDraft) != "" {
+		if m.editingNoteID != "" {
+			m.applyNoteEdit()
+		} else if strings.TrimSpace(m.noteDraft) != "" {
 			m.saveNote()
 		}
 		m.composerActive = false
 		m.replyParent = ""
+		m.editingNoteID = ""
 	case tea.KeyEnter:
 		m.noteDraft += "\n"
 	case tea.KeyBackspace, tea.KeyDelete:
@@ -470,6 +494,151 @@ func (m *reviewModel) deleteFocusedNote() {
 	}
 	m.notes = kept
 	m.selectedNote = ""
+}
+
+func (m *reviewModel) applyNoteEdit() {
+	body := strings.TrimSpace(m.noteDraft)
+	if body == "" {
+		return
+	}
+	for index := range m.notes {
+		if m.notes[index].id == m.editingNoteID {
+			m.notes[index].body = body
+			return
+		}
+	}
+}
+
+func (m *reviewModel) openThreadActions() {
+	m.threadActionsActive = true
+	m.threadAction = 0
+}
+
+func (m reviewModel) updateThreadActions(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "esc", "q", "ctrl+c":
+		m.threadActionsActive = false
+	case "up", "k":
+		m.threadAction = max(0, m.threadAction-1)
+	case "down", "j":
+		m.threadAction = min(2, m.threadAction+1)
+	case "enter", " ":
+		m.runThreadAction()
+	case "e":
+		m.threadAction = 0
+		m.runThreadAction()
+	case "r":
+		m.threadAction = 1
+		m.runThreadAction()
+	case "d":
+		m.threadAction = 2
+		m.runThreadAction()
+	}
+	return m, nil
+}
+
+func (m *reviewModel) runThreadAction() {
+	note := m.selectedNoteAtScroll()
+	if note == nil {
+		m.threadActionsActive = false
+		return
+	}
+	switch m.threadAction {
+	case 0:
+		m.editingNoteID = note.id
+		m.noteDraft = note.body
+		m.replyParent = ""
+		m.composerActive = true
+		m.threadActionsActive = false
+	case 1:
+		m.replyParent = note.id
+		m.noteDraft = ""
+		m.composerActive = true
+		m.threadActionsActive = false
+	case 2:
+		m.deleteFocusedNote()
+		m.threadActionsActive = false
+	}
+}
+
+func (m *reviewModel) handleThreadActionsMouse(message tea.MouseMsg) {
+	switch message.Button {
+	case tea.MouseButtonWheelUp:
+		m.scrollBy(-3)
+	case tea.MouseButtonWheelDown:
+		m.scrollBy(3)
+	case tea.MouseButtonLeft:
+		if message.Action != tea.MouseActionPress {
+			return
+		}
+		if index, ok := m.threadActionRowAt(message.Y, message.X); ok {
+			m.threadAction = index
+			m.runThreadAction()
+			return
+		}
+		m.threadActionsActive = false
+	}
+}
+
+func (m reviewModel) threadActionRowAt(mouseY, mouseX int) (int, bool) {
+	if m.height < 3 {
+		return 0, false
+	}
+	modal := m.threadActionsView()
+	modalRows := strings.Split(modal, "\n")
+	top := 1
+	band := m.height - 2
+	if band > len(modalRows) {
+		top += (band - len(modalRows)) / 2
+	}
+	index := mouseY - (top + 4)
+	if index < 0 || index > 2 {
+		return 0, false
+	}
+	modalWidth := lipgloss.Width(modal)
+	left := (m.width - modalWidth) / 2
+	if left < 0 {
+		left = 0
+	}
+	if mouseX <= left || mouseX > left+modalWidth {
+		return 0, false
+	}
+	return index, true
+}
+
+func (m reviewModel) noteThreadAtMouseY(mouseY int) string {
+	if mouseY < 1 {
+		return ""
+	}
+	targetRow := mouseY - 1
+	renderedRow := 0
+	for index := m.scroll; index < len(m.lines) && renderedRow <= targetRow; index++ {
+		line := m.lines[index]
+		if isPatchPreamble(line) {
+			if strings.HasPrefix(line, "diff --git ") && fileHeaderAt(m.lines, index) != "" {
+				renderedRow++
+			}
+			continue
+		}
+		renderedRow++
+		for _, note := range m.notes {
+			if note.replyTo == "" && note.end == index {
+				if renderedRow == targetRow {
+					return note.id
+				}
+				renderedRow++
+				for _, reply := range m.notes {
+					if reply.replyTo == note.id {
+						if renderedRow == targetRow {
+							return note.id
+						}
+						renderedRow++
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (m reviewModel) selectedNoteAtScroll() *reviewNote {
@@ -589,10 +758,36 @@ func (m reviewModel) maxScroll() int {
 		return 0
 	}
 	visibleLines := m.pageSize()
-	if len(m.lines) <= visibleLines {
+	rendered := 0
+	for index := len(m.lines) - 1; index >= 0; index-- {
+		rendered += m.renderedRowsForLine(index)
+		if rendered >= visibleLines {
+			return index
+		}
+	}
+	return 0
+}
+
+func (m reviewModel) renderedRowsForLine(index int) int {
+	line := m.lines[index]
+	if isPatchPreamble(line) {
+		if strings.HasPrefix(line, "diff --git ") && fileHeaderAt(m.lines, index) != "" {
+			return 1
+		}
 		return 0
 	}
-	return len(m.lines) - visibleLines
+	rows := 1
+	for _, note := range m.notes {
+		if note.replyTo == "" && note.end == index {
+			rows++
+			for _, reply := range m.notes {
+				if reply.replyTo == note.id {
+					rows++
+				}
+			}
+		}
+	}
+	return rows
 }
 
 func (m reviewModel) View() string {
@@ -601,10 +796,13 @@ func (m reviewModel) View() string {
 	}
 	base := m.reviewView()
 	if m.composerActive {
-		return m.overlayCommentModal(base)
+		return m.overlayModal(base, m.commentComposerView())
+	}
+	if m.threadActionsActive {
+		return m.overlayModal(base, m.threadActionsView())
 	}
 	if m.showPrefs {
-		return lipgloss.Place(m.width, max(m.height, lipgloss.Height(base)), lipgloss.Center, lipgloss.Center, m.preferencesView())
+		return m.overlayModal(base, m.preferencesView())
 	}
 	return base
 }
@@ -615,23 +813,25 @@ func (m reviewModel) commentComposerView() string {
 	if m.replyParent != "" {
 		title = "Reply"
 	}
+	if m.editingNoteID != "" {
+		title = "Edit comment"
+	}
 	selection := ""
 	if m.replyParent == "" && m.selectionStart >= 0 && m.selectionStart < len(m.lines) {
 		start, end := orderedRange(m.selectionStart, m.selectionEnd)
 		selection = fmt.Sprintf("Selected lines %d-%d", start+1, end+1)
 	}
 	rows := []string{
-		headerStyle.Width(width - 4).Render(title),
-		metaStyle.Width(width - 4).Render(selection),
-		addedStyle.Width(width - 4).Render(m.noteDraft + "▏"),
-		footerStyle.Width(width - 4).Render("Ctrl+S save  ·  Enter newline  ·  Esc cancel"),
+		headerStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(title),
+		metaStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(selection),
+		addedStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(strings.ReplaceAll(m.noteDraft, "\n", "↵ ") + "▏"),
+		footerStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render("Ctrl+S save  ·  Enter newline  ·  Esc cancel"),
 	}
 	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
 	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
 }
 
-func (m reviewModel) overlayCommentModal(base string) string {
-	modal := m.commentComposerView()
+func (m reviewModel) overlayModal(base, modal string) string {
 	rows := strings.Split(base, "\n")
 	modalRows := strings.Split(modal, "\n")
 	modalWidth := lipgloss.Width(modal)
@@ -677,7 +877,7 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 	if m.height > 0 {
 		visibleLines = max(m.height-2, 1)
 	}
-	output.WriteString(headerStyle.Width(width).MaxWidth(width).Render(headerText))
+	output.WriteString(headerStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(headerText))
 	output.WriteByte('\n')
 	contentWidth := max(width-scrollbarWidth, 1)
 	var contentLines []string
@@ -686,11 +886,7 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 	} else if len(m.lines) == 0 {
 		contentLines = []string{metaStyle.Width(contentWidth).Render("No changes to review.")}
 	} else {
-		end := min(m.scroll+visibleLines, len(m.lines))
-		for index := m.scroll; index < end; index++ {
-			if len(contentLines) >= visibleLines {
-				break
-			}
+		for index := m.scroll; index < len(m.lines) && len(contentLines) < visibleLines; index++ {
 			line := m.lines[index]
 			if isPatchPreamble(line) {
 				if strings.HasPrefix(line, "diff --git ") {
@@ -700,7 +896,7 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 				}
 				continue
 			}
-			contentLines = append(contentLines, m.renderDiffLine(index, line, styleForDiffLine(line)).Width(contentWidth).MaxWidth(contentWidth).Render())
+			contentLines = append(contentLines, m.renderDiffLine(index, line, styleForDiffLine(line)).Width(contentWidth).MaxWidth(contentWidth).MaxHeight(1).Render())
 			for _, note := range m.notes {
 				if note.replyTo == "" && note.end == index {
 					contentLines = append(contentLines, renderNote(note, width-scrollbarWidth))
@@ -753,7 +949,7 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 }
 
 func (m reviewModel) renderedFilenameRow(fileStart int, filename string, width int) string {
-	style := headerStyle.Width(width).MaxWidth(width)
+	style := headerStyle.Width(width).MaxWidth(width).MaxHeight(1)
 	if m.hoveredRow == fileStart {
 		style = style.Background(lipgloss.Color("#3A3A50"))
 	}
@@ -762,11 +958,11 @@ func (m reviewModel) renderedFilenameRow(fileStart int, filename string, width i
 
 func renderNote(note reviewNote, width int) string {
 	label := fmt.Sprintf("Comment L%d-L%d R%d-R%d", note.oldStart, note.oldEnd, note.newStart, note.newEnd)
-	return metaStyle.Width(width).Render(label + ": " + sanitizeNote(note.body))
+	return metaStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(label + ": " + sanitizeNote(note.body))
 }
 
 func renderReply(note reviewNote, width int) string {
-	return metaStyle.Width(width).Render("  ↳ " + sanitizeNote(note.body))
+	return metaStyle.Width(width).MaxWidth(width).MaxHeight(1).Render("  ↳ " + sanitizeNote(note.body))
 }
 
 func sanitizeNote(body string) string {
@@ -865,6 +1061,53 @@ func preferenceMarker(selected bool) string {
 		return ">"
 	}
 	return " "
+}
+
+func (m reviewModel) threadActionsView() string {
+	width := min(max(m.width-24, 28), 48)
+	note := m.selectedNoteAtScroll()
+	title := "Comment"
+	body := ""
+	if note != nil {
+		replies := 0
+		for _, candidate := range m.notes {
+			if candidate.replyTo == note.id {
+				replies++
+			}
+		}
+		title = fmt.Sprintf("Comment L%d-L%d", note.start+1, note.end+1)
+		if replies > 0 {
+			title = fmt.Sprintf("%s · %d %s", title, replies, replyCountLabel(replies))
+		}
+		body = sanitizeNote(strings.ReplaceAll(note.body, "\n", "↵ "))
+	}
+	entries := []string{"Edit", "Reply", "Delete"}
+	rows := []string{
+		title,
+		metaStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(body),
+	}
+	for index, entry := range entries {
+		style := metaStyle.Width(width - 4).Background(lipgloss.Color("#242432"))
+		if index == m.threadAction {
+			style = style.Foreground(lipgloss.Color("#F2F2F8")).Background(lipgloss.Color("#483D70")).Bold(true)
+		}
+		rows = append(rows, style.Render(fmt.Sprintf("%s %s", preferenceMarker(index == m.threadAction), entry)))
+	}
+	rows = append(rows, footerStyle.Width(width-4).Render("Enter run  ·  e/r/d  ·  Esc close"))
+	for index, row := range rows {
+		if index == 0 {
+			rows[index] = headerStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(row)
+		}
+	}
+	panel := lipgloss.NewStyle().Width(width).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#7D5FFF")).Background(lipgloss.Color("#20202C"))
+	return panel.Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
+}
+
+func replyCountLabel(replies int) string {
+	if replies == 1 {
+		return "reply"
+	}
+	return "replies"
 }
 
 func (m reviewModel) preferencesView() string {

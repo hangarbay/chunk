@@ -34,6 +34,10 @@ feature ChangesetReview
   MUST open the comment composer when a pointer drag ends on a multi-line selection containing diff content, show the composer over the still-visible diff so the user can read the code being commented on, anchor the resulting comment after the last selected line, and clear the selection when a pointer gesture ends on a single line.
   MUST finalize a comment's range when the comment is saved: the live selection clears, the anchored rows keep a persistent finalized marker distinct from the live selection, and the comment becomes the focused thread.
   MUST keep finalized ranges immutable to selection: pressing a finalized row focuses its comment instead of starting a range, and dragging stops adjacent to a finalized row so ranges can never merge or extend across an existing comment.
+  MUST open a compact comment-thread actions modal whenever a pointer click or Enter activates an existing comment thread, so the available edit, reply, and delete actions are visibly offered instead of relying on memorized shortcuts.
+  MUST offer edit, reply, and delete actions in the thread actions modal; the modal MUST overlay the still-visible diff, MUST be visibly narrower than the comment composer, and MUST mark the focused action.
+  MUST run the focused thread action on Enter, move focus with up/down or j/k, activate an action directly with e, r, or d, and close the modal without changing the thread on Escape.
+  MUST reopen the composer prefilled with the comment body when edit is chosen; saving a non-empty draft MUST replace the body in place, preserving the anchor and replies, and an empty draft MUST discard the edit and keep the original body.
   MUST skip finalized rows when choosing a default comment target for keyboard-only commenting.
   MUST allow deleting the focused comment with `d`; deletion removes its replies and lifts its finalized marker, making those rows selectable again.
   MUST reply to a thread with r when the selection/cursor is on a note, save replies with Ctrl+S, and preserve the parent thread identity.

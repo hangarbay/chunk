@@ -36,8 +36,10 @@ feature TerminalInterface
   MUST show a vertical scrollbar at the right edge of the diff viewport, and scrollbar position MUST reflect the visible range and update with scrolling and resize.
   MUST provide a toggleable line-number setting, enabled by default, showing old/new line numbers when present and no number for synthetic repository labels or patch metadata.
   MUST provide a centered preferences modal opened with `/`, close it with Escape, and toggle line numbers and diff rendering there; preferences changes are session-local for this initial modal.
+  MUST render the preferences modal as a transparent-backdrop overlay on the live diff view, keeping diff rows visible around it exactly as the comment composer does.
   MUST disable interactive diff rendering when the `--no-diff` option is selected while keeping the terminal interface and quit control active.
   MUST present a fixed one-row header and fixed one-row contextual footer around the scrolling diff viewport; both MUST remain anchored during scrolling and resize.
+  MUST fit each logical content row (diff line, file label, saved note, or reply) on exactly one viewport line, truncating overflowing text to the available width while keeping the row's background fill; the rendered view MUST NOT emit more physical lines than the terminal height.
   MUST update the pinned header to identify the file at the top of the visible diff viewport and show its addition/deletion counts.
   MUST use restrained semantic color, readable whitespace, aligned columns, and concise labels; it MUST NOT render placeholder source-code content when no diff is loaded.
   MUST show an actionable empty state that explains how to load or discover repository changes.
@@ -66,6 +68,8 @@ feature TerminalInterface
   MUST render the comment composer as a modal centered over the live diff view with a transparent backdrop: the diff rows, the active selection highlight, the header, and the footer MUST remain visible around the modal; the backdrop MUST NOT be dimmed or replaced by a blank canvas.
   MUST render finalized comment ranges with a persistent marker and color distinct from the live selection, and MUST exclude finalized rows from any new hover, click, or drag selection; only deleting the comment clears the finalized presentation.
   MUST show a delete hint in the footer while a comment thread is focused.
+  MUST render the comment-thread actions modal as a centered overlay over the live diff with a transparent backdrop, visibly narrower than the comment composer, listing the thread anchor, the comment body, and the Edit, Reply, and Delete actions with the focused action marked.
+  MUST support clicking a comment/reply thread row to focus it and open its actions modal, clicking an action row to run it, and clicking outside the modal to dismiss it.
   MUST support clicking a comment/reply thread to focus it and clicking its reply action to compose a response.
   MUST support scrollbar thumb dragging when scrollbars are visible.
   MUST show hover, pressed, selected, and focused states using theme tokens.
