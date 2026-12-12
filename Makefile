@@ -1,7 +1,7 @@
 .PHONY: run test integTest release
 
 run:
-	go run .
+	go run ./cmd/chunk
 
 test:
 	go test ./...
@@ -11,4 +11,4 @@ integTest:
 
 release:
 	go test ./...
-	go build -o dist/chunk .
+	go build -o dist/chunk ./cmd/chunk
