@@ -1,11 +1,11 @@
-package main
+// Package source loads review changesets from Git working trees,
+// repositories, and revisions.
+package source
 
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,85 +13,26 @@ import (
 	"strings"
 )
 
-var version = "dev"
-
-func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+// Options selects which working-tree changes to load.
+type Options struct {
+	Staged   bool
+	Unstaged bool
+	Nested   bool
+	Paths    string
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	if len(args) > 0 && (args[0] == "diff" || args[0] == "show") {
-		return runReviewCommand(args[0], args[1:], stdout, stderr)
-	}
-	flags := flag.NewFlagSet("chunk", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	showVersion := flags.Bool("version", false, "print version")
-	showHelp := flags.Bool("help", false, "print help")
-	patchInput := flags.Bool("patch", false, "read a unified patch from standard input")
-	noDiff := flags.Bool("no-diff", false, "open the terminal interface without rendering the diff")
-	staticOutput := flags.Bool("static", false, "print the diff without starting the terminal interface")
-	paths := flags.String("paths", "", "comma-separated pathspecs")
-	staged := flags.Bool("staged", false, "show staged changes")
-	unstaged := flags.Bool("unstaged", false, "show unstaged changes")
-	nested := flags.Bool("nested", false, "also review repositories nested inside discovered repositories")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if *showVersion {
-		_, err := fmt.Fprintln(stdout, version)
-		return err
-	}
-	if *showHelp {
-		_, err := fmt.Fprintln(stdout, "Usage: chunk [diff|show] [revision...] [-- <pathspec...>] [--staged] [--nested] [--static] [--no-diff]\n       chunk [--static] [--no-diff] [--staged|--unstaged] [--nested] [--paths path,...] [--patch]\ndiff reviews working-tree, staged, or revision changes; show reviews a commit (HEAD by default). Without arguments, open the colored TUI. --nested aggregates repositories nested inside the loaded ones; --static prints the patch; --patch reads a unified patch from stdin.")
-		return err
-	}
-	if *staticOutput && *noDiff {
-		return errors.New("--static cannot be combined with --no-diff")
-	}
-	if *patchInput {
-		if flags.NArg() != 0 || *staged || *unstaged || *paths != "" {
-			return errors.New("--patch cannot be combined with repository options")
-		}
-		if *staticOutput {
-			_, err := io.Copy(stdout, stdin)
-			return err
-		}
-		patch, err := io.ReadAll(stdin)
-		if err != nil {
-			return fmt.Errorf("read patch input: %w", err)
-		}
-		return startTUI(patch, *noDiff)
-	}
-	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected argument: %s", flags.Arg(0))
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("resolve current directory: %w", err)
-	}
-	patch, err := loadWorkspacePatch(cwd, sourceOptions{staged: *staged, unstaged: *unstaged, nested: *nested, paths: *paths})
-	if err != nil {
-		return err
-	}
-	if *staticOutput {
-		_, err = io.Copy(stdout, bytes.NewReader(patch))
-		return err
-	}
-	return startTUI(patch, *noDiff)
+// Request describes a diff or show review target.
+type Request struct {
+	Command   string
+	Revisions []string
+	Pathspecs []string
+	Staged    bool
 }
 
-type sourceOptions struct {
-	staged   bool
-	unstaged bool
-	nested   bool
-	paths    string
-}
-
-func loadWorkspacePatch(cwd string, options sourceOptions) ([]byte, error) {
-	repos, err := discoverRepositories(cwd, options.nested)
+// LoadWorkspace returns the aggregated working-tree patch for the
+// repositories discovered from cwd, containing repository first.
+func LoadWorkspace(cwd string, options Options) ([]byte, error) {
+	repos, err := discoverRepositories(cwd, options.Nested)
 	if err != nil {
 		return nil, err
 	}
@@ -99,11 +40,11 @@ func loadWorkspacePatch(cwd string, options sourceOptions) ([]byte, error) {
 		if len(repos) == 0 {
 			return nil, nil
 		}
-		return gitDiff(repos[0], options.staged, options.unstaged, options.paths)
+		return gitDiff(repos[0], options.Staged, options.Unstaged, options.Paths)
 	}
 	var output bytes.Buffer
 	for _, root := range repos {
-		patch, diffErr := gitDiff(root, options.staged, options.unstaged, options.paths)
+		patch, diffErr := gitDiff(root, options.Staged, options.Unstaged, options.Paths)
 		if diffErr != nil {
 			return nil, diffErr
 		}
@@ -121,7 +62,7 @@ func loadWorkspacePatch(cwd string, options sourceOptions) ([]byte, error) {
 }
 
 func discoverRepositories(cwd string, nested bool) ([]string, error) {
-	repo, err := findRepository(cwd)
+	repo, err := FindRepository(cwd)
 	if err == nil {
 		if !nested {
 			return []string{repo}, nil
@@ -141,7 +82,7 @@ func discoverRepositories(cwd string, nested bool) ([]string, error) {
 			continue
 		}
 		candidate := filepath.Join(cwd, entry.Name())
-		if root, findErr := findRepository(candidate); findErr == nil && root == candidate {
+		if root, findErr := FindRepository(candidate); findErr == nil && root == candidate {
 			repos = append(repos, root)
 			if nested {
 				repos = append(repos, nestedRepositories(root, 0)...)
@@ -200,119 +141,35 @@ func repositoryLabel(cwd, root string) string {
 
 var errNoRepository = errors.New("no Git repository")
 
-type reviewRequest struct {
-	refs   []string
-	paths  []string
-	staged bool
-	nested bool
-	static bool
-	noDiff bool
-}
-
-func runReviewCommand(command string, args []string, stdout, stderr io.Writer) error {
-	request, help, err := parseReviewArgs(command, args)
-	if err != nil {
-		return err
-	}
-	if help {
-		_, err := io.WriteString(stdout, reviewUsage(command))
-		return err
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("resolve current directory: %w", err)
-	}
-	var patch []byte
-	if command == "diff" && len(request.refs) == 0 {
-		patch, err = loadWorkspacePatch(cwd, sourceOptions{staged: request.staged, nested: request.nested})
-	} else {
-		var repo string
-		repo, err = findRepository(cwd)
-		if err != nil {
-			return fmt.Errorf("chunk %s needs a Git repository: %w", command, err)
-		}
-		patch, err = reviewPatch(repo, command, request)
-	}
-	if err != nil {
-		return err
-	}
-	if request.static {
-		_, err := io.Copy(stdout, bytes.NewReader(patch))
-		return err
-	}
-	return startTUI(patch, request.noDiff)
-}
-
-func parseReviewArgs(command string, args []string) (reviewRequest, bool, error) {
-	var request reviewRequest
-	endOfRefs := false
-	for _, argument := range args {
-		switch {
-		case endOfRefs:
-			request.paths = append(request.paths, argument)
-		case argument == "--":
-			endOfRefs = true
-		case argument == "-h" || argument == "--help":
-			return request, true, nil
-		case argument == "--static":
-			request.static = true
-		case argument == "--no-diff":
-			request.noDiff = true
-		case argument == "--staged" && command == "diff":
-			request.staged = true
-		case argument == "--nested" && command == "diff":
-			request.nested = true
-		case strings.HasPrefix(argument, "-"):
-			return request, false, fmt.Errorf("unknown option for chunk %s: %s", command, argument)
-		default:
-			request.refs = append(request.refs, argument)
-		}
-	}
-	switch {
-	case command == "diff" && request.staged && len(request.refs) > 0:
-		return request, false, errors.New("chunk diff --staged cannot be combined with revisions")
-	case command == "diff" && len(request.refs) > 2:
-		return request, false, errors.New("chunk diff accepts at most two revisions")
-	case command == "show" && len(request.refs) > 1:
-		return request, false, errors.New("chunk show accepts at most one revision")
-	}
-	return request, false, nil
-}
-
-func reviewPatch(repo, command string, request reviewRequest) ([]byte, error) {
+// ReviewPatch loads the patch for a diff or show request within repo.
+func ReviewPatch(repo string, request Request) ([]byte, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, fmt.Errorf("Git is unavailable: %w", err)
 	}
 	var args []string
-	switch command {
+	switch request.Command {
 	case "diff":
 		args = []string{"diff", "--no-ext-diff", "--no-color"}
-		if request.staged {
+		if request.Staged {
 			args = append(args, "--cached")
 		}
-		args = append(args, request.refs...)
+		args = append(args, request.Revisions...)
 	case "show":
 		ref := "HEAD"
-		if len(request.refs) > 0 {
-			ref = request.refs[0]
+		if len(request.Revisions) > 0 {
+			ref = request.Revisions[0]
 		}
 		args = []string{"show", "--no-ext-diff", "--no-color", ref}
 	}
-	if len(request.paths) > 0 {
+	if len(request.Pathspecs) > 0 {
 		args = append(args, "--")
-		args = append(args, request.paths...)
+		args = append(args, request.Pathspecs...)
 	}
 	return runGit(repo, args...)
 }
 
-func reviewUsage(command string) string {
-	if command == "show" {
-		return "Usage: chunk show [target] [-- <pathspec...>] [--static] [--no-diff]\nReview the last commit or a given target.\n"
-	}
-	return "Usage: chunk diff [target] [-- <pathspec...>] [--staged] [--nested] [--static] [--no-diff]\nReview working tree changes, staged changes, or a revision comparison. --nested also reviews repositories nested inside the loaded ones.\n"
-}
-
-func findRepository(start string) (string, error) {
+// FindRepository walks upward from start to the nearest Git repository root.
+func FindRepository(start string) (string, error) {
 	current := filepath.Clean(start)
 	for {
 		gitPath := filepath.Join(current, ".git")

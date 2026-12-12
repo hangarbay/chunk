@@ -22,6 +22,7 @@ feature CommandLine
     Commands orchestrate source and presentation modules without owning review entities.
 
   MUST provide help and version output.
+  MUST keep argument parsing and validation in the Command Router, which produces a single validated invocation value; the router MUST NOT load sources, start the TUI, or write review output itself.
   MUST make the backend-first default invocation load the current Git working-tree diff, render it as unified patch text, write it to standard output, and exit without starting a TUI.
   MUST select the invocation directory's repository when inside a repository; otherwise aggregate immediate child repositories, preserving repository identity in static output.
   MUST provide an off-by-default `--nested` option; when enabled, working-tree loads MUST also discover repositories nested inside each loaded repository, subject to the traversal bounds declared by sources.loading.

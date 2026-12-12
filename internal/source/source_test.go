@@ -1,0 +1,68 @@
+package source
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestWorkingTreeIncludesTrackedAndUntracked(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	repo := t.TempDir()
+	gitTestCommand(t, repo, "init", "-q")
+	gitTestCommand(t, repo, "config", "user.email", "chunk@example.test")
+	gitTestCommand(t, repo, "config", "user.name", "Chunk Test")
+	var err error
+	if err = os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTestCommand(t, repo, "add", "tracked.txt")
+	gitTestCommand(t, repo, "commit", "-qm", "initial")
+	if err = os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(repo, "added.txt"), []byte("added\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(repo, "README.md"), []byte("root readme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	patch, err := gitDiff(repo, false, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"tracked.txt", "-old", "+new", "added.txt", "+added", "README.md", "+root readme"} {
+		if !strings.Contains(string(patch), expected) {
+			t.Errorf("patch missing %q: %s", expected, patch)
+		}
+	}
+}
+
+func TestFindRepository(t *testing.T) {
+	repo := t.TempDir()
+	gitTestCommand(t, repo, "init", "-q")
+	nested := filepath.Join(repo, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := FindRepository(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root != repo {
+		t.Fatalf("root = %q, want %q", root, repo)
+	}
+}
+
+func gitTestCommand(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}

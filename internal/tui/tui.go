@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"fmt"
@@ -1151,7 +1151,7 @@ func scrollbar(position, maximum, height int) string {
 	return strings.Repeat("│\n", thumbPosition) + "█" + strings.Repeat("\n│", height-thumbPosition-1)
 }
 
-func startTUI(patch []byte, noDiff bool) error {
+func Start(patch []byte, noDiff bool) error {
 	program := tea.NewProgram(newReviewModel(patch, noDiff), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := program.Run()
 	return err

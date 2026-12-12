@@ -38,6 +38,7 @@ feature Chunk
     This feature specifies system composition; domain ownership is declared in component modules.
 
   MUST be implemented in Go using Bubble Tea for the interactive terminal application.
+  MUST follow the standard Go project layout: the executable entry point is cmd/chunk/main.go, and reusable packages (cli, source, and the terminal UI) live under internal/ with unexported internals.
   MUST deliver the backend-first milestone before the TUI: `chunk` without arguments emits a static unified diff and exits; interactive rendering is not part of this milestone.
   MUST provide a persistent workspace layout, discoverable menus/configuration, and semantic theme system.
   MUST keep review-domain state distinct from UI state and source-provider state.
