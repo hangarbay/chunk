@@ -239,11 +239,14 @@ func TestReviewModelCommentsAndReplies(t *testing.T) {
 	if note.oldStart != 2 || note.oldEnd != 3 || note.newStart != 2 || note.newEnd != 3 {
 		t.Fatalf("multi-side range anchor incorrect: %#v", note)
 	}
-	if !strings.Contains(model.View(), "review both sides") || !strings.Contains(model.View(), "✓") {
-		t.Fatal("saved inline comment or finalized range was not rendered")
+	if !strings.Contains(model.View(), "review both sides") {
+		t.Fatal("saved inline comment was not rendered")
 	}
-	if strings.Contains(model.View(), "▌") {
-		t.Fatal("saving a comment must finalize the range, not keep a live selection")
+	marks := markedRows(model)
+	for _, index := range []int{note.start, note.start + 1, note.end} {
+		if marks[index] != model.pal().noted {
+			t.Fatalf("finalized row %d does not keep the range bar in the finalized color: %#v", index, marks)
+		}
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
 	model = updated.(reviewModel)
@@ -510,8 +513,14 @@ func TestReviewModelFocusedCommentDeletion(t *testing.T) {
 	model = updated.(reviewModel)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 	model = updated.(reviewModel)
-	if len(model.notes) != 2 || !strings.Contains(model.View(), "✓") {
-		t.Fatalf("comment and reply not finalized: %#v", model.notes)
+	if len(model.notes) != 2 {
+		t.Fatalf("comment and reply not saved: %#v", model.notes)
+	}
+	thread := model.notes[0]
+	for index := thread.start; index <= thread.end; index++ {
+		if markedRows(model)[index] != model.pal().noted {
+			t.Fatalf("reply must keep the anchored range bar: row %d marks %#v", index, markedRows(model))
+		}
 	}
 	if !strings.Contains(model.View(), "d delete") {
 		t.Fatal("focused comment must show the delete hint")
@@ -521,8 +530,8 @@ func TestReviewModelFocusedCommentDeletion(t *testing.T) {
 	if len(model.notes) != 0 || model.selectedNote != "" {
 		t.Fatalf("delete must remove the thread and its replies: notes=%d focus=%q", len(model.notes), model.selectedNote)
 	}
-	if strings.Contains(model.View(), "✓") {
-		t.Fatal("deleting the comment must lift the finalized marker")
+	if len(markedRows(model)) != 0 {
+		t.Fatal("deleting the comment must lift the finalized range bar")
 	}
 }
 
@@ -590,24 +599,35 @@ func stripANSI(value string) string {
 	return out.String()
 }
 
-func TestReviewModelRowHoverAndGutterExclusion(t *testing.T) {
+// markedRows reports the background each range-bar-marked row is painted with.
+func markedRows(model reviewModel) map[int]lipgloss.Color {
+	marks := map[int]lipgloss.Color{}
+	for index, line := range model.lines {
+		if _, bg, ok := model.rowMark(index); ok && isDiffContentLine(line) {
+			marks[index] = bg
+		}
+	}
+	return marks
+}
+
+func TestReviewModelRowHoverCoversFullRowWidth(t *testing.T) {
 	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n@@ -1 +1 @@\n-old\n+new"), false)
 	model.width = 100
 	model.scroll = 1
 	updated, _ := model.Update(tea.MouseMsg{Button: tea.MouseButtonNone, Action: tea.MouseActionMotion, X: 5, Y: 2})
 	model = updated.(reviewModel)
-	if model.hoveredRow != -1 {
-		t.Fatal("line-number gutter hover should not activate the diff row")
+	if model.hoveredRow != 2 {
+		t.Fatalf("line-number gutter hover did not activate the diff row: %d", model.hoveredRow)
 	}
-	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonNone, Action: tea.MouseActionMotion, X: 20, Y: 2})
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonNone, Action: tea.MouseActionMotion, X: 99, Y: 2})
 	model = updated.(reviewModel)
 	if model.hoveredRow != 2 {
-		t.Fatalf("full diff text row was not hoverable: %d", model.hoveredRow)
+		t.Fatalf("trailing blank area hover did not activate the diff row: %d", model.hoveredRow)
 	}
-	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 2})
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 3, Y: 2})
 	model = updated.(reviewModel)
 	if model.selectionStart != 2 || model.selectionEnd != 2 {
-		t.Fatalf("click did not select row: %#v", model)
+		t.Fatalf("gutter click did not select row: %#v", model)
 	}
 }
 
@@ -657,6 +677,9 @@ func TestReviewModelComposerCancelsWithoutSaving(t *testing.T) {
 	model = updated.(reviewModel)
 	if model.composerActive || len(model.notes) != 0 {
 		t.Fatal("canceling a comment composer persisted a note")
+	}
+	if model.selectionActive {
+		t.Fatal("canceling a comment composer left the selection highlighted")
 	}
 }
 
@@ -866,8 +889,8 @@ func TestReviewModelThreadActionsModalKeyboard(t *testing.T) {
 	if len(model.notes) != 0 || model.threadActionsActive {
 		t.Fatalf("d in the modal must delete the thread: notes=%d modal=%t", len(model.notes), model.threadActionsActive)
 	}
-	if strings.Contains(model.View(), "✓") {
-		t.Fatal("deleting from the modal must lift the finalized marker")
+	if len(markedRows(model)) != 0 {
+		t.Fatal("deleting from the modal must lift the finalized range bar")
 	}
 }
 
@@ -901,8 +924,8 @@ func TestReviewModelThreadActionsModalMouseActions(t *testing.T) {
 	if len(model.notes) != 0 || model.threadActionsActive || model.selectedNote != "" {
 		t.Fatalf("clicking the Delete action row must remove the thread and its replies: notes=%d modal=%t focus=%q", len(model.notes), model.threadActionsActive, model.selectedNote)
 	}
-	if strings.Contains(model.View(), "✓") {
-		t.Fatal("deleting from the modal must lift the finalized marker")
+	if len(markedRows(model)) != 0 {
+		t.Fatal("deleting from the modal must lift the finalized range bar")
 	}
 }
 

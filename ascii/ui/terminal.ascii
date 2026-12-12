@@ -56,7 +56,7 @@ feature TerminalInterface
   MUST include repository-relative identity in file rows when multiple repositories are active.
   MUST render unified and split layouts and select automatic layout from terminal dimensions and approved preferences.
   MUST render actual source-provided diff hunks and lines in the focused diff pane.
-  MUST make each visible diff text row a full-row hover and click-selection target while excluding line-number gutters and metadata rows; hovering updates the selected-row highlight, clicking selects one row, and dragging selects a contiguous range.
+  MUST make each visible diff row a full-row hover and click-selection target across its entire rendered width, including the line-number gutter and trailing blank area, while metadata rows remain excluded; hovering updates the selected-row highlight, clicking selects one row, and dragging selects a contiguous range.
   MUST keep the diff pane vertically scrollable as one contiguous stream of all changed-file patches; scrolling across file boundaries MUST NOT insert blank padding or stop at a file boundary.
   MUST render additions, deletions, context, file paths, and available line numbers with distinct visual treatment.
   MUST NOT substitute explanatory placeholder code for a loaded changeset's real patch content.
@@ -66,7 +66,7 @@ feature TerminalInterface
   MUST support dragging across multiple diff lines to select a contiguous range and invoke add-comment.
   MUST open the add-comment composer when a pointer drag is released over a multi-line range that contains diff content.
   MUST render the comment composer as a modal centered over the live diff view with a transparent backdrop: the diff rows, the active selection highlight, the header, and the footer MUST remain visible around the modal; the backdrop MUST NOT be dimmed or replaced by a blank canvas.
-  MUST render finalized comment ranges with a persistent marker and color distinct from the live selection, and MUST exclude finalized rows from any new hover, click, or drag selection; only deleting the comment clears the finalized presentation.
+  MUST mark finalized comment ranges with the same persistent range bar as the live selection, distinguished only by the finalized color and never by a state glyph such as a check mark, and MUST exclude finalized rows from any new hover, click, or drag selection; only deleting the comment clears the finalized presentation.
   MUST show the reply and delete hints in the footer only while a comment thread is focused, and the refresh hint otherwise.
   MUST reload the displayed diff from its review source when r is pressed without a focused thread, keeping view preferences; when the input came from standard input or the reload fails, MUST report the reason in the footer instead of altering the view.
   MUST render the comment-thread actions modal as a centered overlay over the live diff with a transparent backdrop, visibly narrower than the comment composer, listing the thread anchor, the comment body, and the Edit, Reply, and Delete actions with their keyboard hints and the focused action marked.

@@ -300,17 +300,17 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollBy(3)
 		case tea.MouseButtonNone:
 			if message.Action == tea.MouseActionMotion {
-				m.hoveredRow = m.hoverableDiffRow(message.Y, message.X)
+				m.hoveredRow = m.hoverableDiffRow(message.Y)
 			}
 		case tea.MouseButtonLeft:
 			switch message.Action {
 			case tea.MouseActionMotion:
-				m.hoveredRow = m.hoverableDiffRow(message.Y, message.X)
+				m.hoveredRow = m.hoverableDiffRow(message.Y)
 				if row := m.renderedRowAtMouseY(message.Y, 1); m.selectionActive && row >= 0 {
 					m.selectionEnd = m.clampedSelectionEnd(m.selectionEnd, row)
 				}
 			case tea.MouseActionPress:
-				if row := m.selectableDiffRow(message.Y, message.X); row >= 0 {
+				if row := m.selectableDiffRow(message.Y); row >= 0 {
 					if id := noteIDAtLine(m.notes, row); id != "" {
 						m.selectedNote = id
 						m.selectionActive = false
@@ -387,26 +387,16 @@ func (m reviewModel) clampedSelectionEnd(current, target int) int {
 	return target
 }
 
-// diffGutterWidth is the combined marker and old/new line-number column
-// count rendered before the diff text; only the text area is selectable.
-const diffGutterWidth = 11
-
-func (m reviewModel) selectableDiffRow(mouseY, mouseX int) int {
+func (m reviewModel) selectableDiffRow(mouseY int) int {
 	row := m.renderedRowAtMouseY(mouseY, 1)
 	if row < 0 || row >= len(m.lines) || !isDiffContentLine(m.lines[row]) {
-		return -1
-	}
-	if m.lineNumber && mouseX < diffGutterWidth {
-		return -1
-	}
-	if !m.lineNumber && mouseX < 1 {
 		return -1
 	}
 	return row
 }
 
-func (m reviewModel) hoverableDiffRow(mouseY, mouseX int) int {
-	row := m.selectableDiffRow(mouseY, mouseX)
+func (m reviewModel) hoverableDiffRow(mouseY int) int {
+	row := m.selectableDiffRow(mouseY)
 	if row >= 0 && noteCoversLine(m.notes, row) {
 		return -1
 	}
@@ -464,6 +454,7 @@ func (m reviewModel) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.replyParent = ""
 		m.editingNoteID = ""
 		m.noteDraft = ""
+		m.selectionActive = false
 	case tea.KeyCtrlS:
 		if m.editingNoteID != "" {
 			m.applyNoteEdit()
@@ -1165,20 +1156,14 @@ func fileHeaderAt(lines []string, index int) string {
 
 func (m reviewModel) renderDiffLine(index int, line string, style lipgloss.Style) lipgloss.Style {
 	p := m.pal()
-	selected := selectionIncludesLine(m.selectionActive, m.selectionStart, m.selectionEnd, index)
-	hovered := m.hoveredRow == index
 	if !isDiffContentLine(line) {
 		return style.SetString(line)
 	}
 	marker := " "
-	switch {
-	case selected:
-		marker = "▌"
-		style = style.Background(p.selected)
-	case noteCoversLine(m.notes, index):
-		marker = "✓"
-		style = style.Background(p.noted)
-	case hovered:
+	if glyph, bg, marked := m.rowMark(index); marked {
+		marker = glyph
+		style = style.Background(bg)
+	} else if m.hoveredRow == index {
 		style = style.Background(p.hover)
 	}
 	if !m.lineNumber {
@@ -1190,6 +1175,19 @@ func (m reviewModel) renderDiffLine(index int, line string, style lipgloss.Style
 		number = numbers.old
 	}
 	return style.SetString(fmt.Sprintf("%s%4s %s", marker, numberOrBlank(number), line[1:]))
+}
+
+// rowMark describes how a diff row is marked: the live selection and a
+// finalized comment range share the range bar and differ only by background.
+func (m reviewModel) rowMark(index int) (string, lipgloss.Color, bool) {
+	p := m.pal()
+	switch {
+	case selectionIncludesLine(m.selectionActive, m.selectionStart, m.selectionEnd, index):
+		return "▌", p.selected, true
+	case noteCoversLine(m.notes, index):
+		return "▌", p.noted, true
+	}
+	return "", "", false
 }
 
 func selectionIncludesLine(active bool, start, end, line int) bool {
