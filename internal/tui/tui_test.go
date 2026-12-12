@@ -87,7 +87,7 @@ func TestReviewModelFooterRemainsAtViewportBottom(t *testing.T) {
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
 	model = updated.(reviewModel)
 	scrolledRows := strings.Split(model.View(), "\n")
-	shortFooter := "j/k scroll · c comment · q quit"
+	shortFooter := "j/k scroll · c comment · r refresh · q quit"
 	if !strings.Contains(initialRows[len(initialRows)-1], shortFooter) || !strings.Contains(scrolledRows[len(scrolledRows)-1], shortFooter) {
 		t.Fatalf("footer was not kept on the final viewport row: initial=%q scrolled=%q", initialRows, scrolledRows)
 	}
@@ -729,7 +729,7 @@ func TestReviewModelClickCommentOpensActionsModal(t *testing.T) {
 		t.Fatalf("clicking a finalized comment must focus the thread and open the actions modal: %#v", model)
 	}
 	view := model.View()
-	for _, text := range []string{"Comment L3-L5", "Edit", "Reply", "Delete", "Esc close"} {
+	for _, text := range []string{"Comment L3-L5", "Edit (e)", "Reply (r)", "Delete (d)", "Esc close"} {
 		if !strings.Contains(view, text) {
 			t.Fatalf("actions modal missing %q: %q", text, view)
 		}
@@ -889,5 +889,76 @@ func TestReviewModelThreadActionsModalMouseActions(t *testing.T) {
 	}
 	if strings.Contains(model.View(), "✓") {
 		t.Fatal("deleting from the modal must lift the finalized marker")
+	}
+}
+
+func TestReviewModelFooterReplyHintsOnlyWhenFocused(t *testing.T) {
+	model := newReviewModel([]byte("diff --git a/file.go b/file.go\n@@ -1 +1 @@\n-old\n+new"), false)
+	model.width = 80
+	model.height = 12
+	view := model.View()
+	if !strings.Contains(view, "r refresh") || strings.Contains(view, "r reply") {
+		t.Fatalf("default footer must advertise refresh, not reply: %q", view)
+	}
+	model.selectionStart = 2
+	model.selectionEnd = 3
+	model.selectionActive = true
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	model = updated.(reviewModel)
+	if !strings.Contains(model.View(), "r reply") {
+		t.Fatalf("focused thread must advertise reply: %q", model.View())
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	if !model.composerActive || model.replyParent != "note-1" {
+		t.Fatalf("r on a focused thread must reply, not refresh: %#v", model)
+	}
+}
+
+func TestReviewModelRefreshReloadsSourceAndReconcilesNotes(t *testing.T) {
+	patchA := "diff --git a/one.go b/one.go\n-old\n+new\ndiff --git a/two.go b/two.go\n-gone\n+back"
+	model := newReviewModel([]byte(patchA), false)
+	model.width = 80
+	model.height = 12
+	model.notes = []reviewNote{
+		{id: "note-1", filePath: "one.go", start: 1, end: 2, body: "keep"},
+		{id: "note-2", filePath: "two.go", start: 4, end: 5, body: "drop"},
+		{id: "note-3", filePath: "two.go", start: 4, end: 5, body: "orphan", replyTo: "note-2"},
+	}
+	model.reload = func() ([]byte, error) { return []byte("diff --git a/one.go b/one.go\n-old\n+new\n+more"), nil }
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	if len(model.notes) != 1 || model.notes[0].id != "note-1" {
+		t.Fatalf("refresh must keep compatible threads and drop the rest: %#v", model.notes)
+	}
+	view := model.View()
+	if !strings.Contains(view, "more") || strings.Contains(view, "two.go") || strings.Contains(view, "drop") {
+		t.Fatalf("refresh did not swap the content: %q", view)
+	}
+}
+
+func TestReviewModelRefreshNotices(t *testing.T) {
+	model := newReviewModel([]byte("-old\n+new"), false)
+	model.width = 80
+	model.height = 10
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	if !strings.Contains(model.View(), "Refresh unavailable") || len(model.lines) != 2 {
+		t.Fatalf("piped input must report refresh unavailable: %q", model.View())
+	}
+	model.reload = func() ([]byte, error) { return nil, fmt.Errorf("git exploded") }
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	if !strings.Contains(model.View(), "Refresh failed: git exploded") || len(model.lines) != 2 {
+		t.Fatalf("reload failure must be reported without altering the view: %q", model.View())
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	model = updated.(reviewModel)
+	if strings.Contains(model.View(), "Refresh failed") {
+		t.Fatal("refresh notice must clear on the next key")
 	}
 }

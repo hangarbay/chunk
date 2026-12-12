@@ -35,12 +35,12 @@ feature ChangesetReview
   MUST finalize a comment's range when the comment is saved: the live selection clears, the anchored rows keep a persistent finalized marker distinct from the live selection, and the comment becomes the focused thread.
   MUST keep finalized ranges immutable to selection: pressing a finalized row focuses its comment instead of starting a range, and dragging stops adjacent to a finalized row so ranges can never merge or extend across an existing comment.
   MUST open a compact comment-thread actions modal whenever a pointer click or Enter activates an existing comment thread, so the available edit, reply, and delete actions are visibly offered instead of relying on memorized shortcuts.
-  MUST offer edit, reply, and delete actions in the thread actions modal; the modal MUST overlay the still-visible diff, MUST be visibly narrower than the comment composer, and MUST mark the focused action.
+  MUST offer edit, reply, and delete actions in the thread actions modal, each labeled with its keyboard hint; the modal MUST overlay the still-visible diff, MUST be visibly narrower than the comment composer, and MUST mark the focused action.
   MUST run the focused thread action on Enter, move focus with up/down or j/k, activate an action directly with e, r, or d, and close the modal without changing the thread on Escape.
   MUST reopen the composer prefilled with the comment body when edit is chosen; saving a non-empty draft MUST replace the body in place, preserving the anchor and replies, and an empty draft MUST discard the edit and keep the original body.
   MUST skip finalized rows when choosing a default comment target for keyboard-only commenting.
   MUST allow deleting the focused comment with `d`; deletion removes its replies and lifts its finalized marker, making those rows selectable again.
-  MUST reply to a thread with r when the selection/cursor is on a note, save replies with Ctrl+S, and preserve the parent thread identity.
+  MUST reply to a thread with r only while that thread is focused, save replies with Ctrl+S, and preserve the parent thread identity; pressing r with no focused thread MUST refresh the review by re-reading its source.
   MUST support comment threads with replies, preserving thread parentage, author, and anchor.
   MUST allow users to add a reply to an existing comment and navigate between a comment and its replies.
   MUST map pointer coordinates through rendered viewport rows, including skipped patch preambles and inline note rows; diff text cells across the full row are hover/click targets, while line-number gutters, header, footer, metadata, and non-diff rows are not comment anchors.
@@ -54,7 +54,7 @@ feature ChangesetReview
   MUST allow selecting multiple contiguous diff lines with the mouse and anchor a new comment to the complete selected range.
   MUST allow replies to existing comments and retain them as children of the referenced comment.
   MUST support semantic attention highlights on character ranges without changing diff geometry.
-  MUST reconcile selection, notes, and highlights after reload only when the referenced file identity and content remain compatible.
+  MUST reconcile selection, notes, and highlights after an r refresh only when the referenced file identity and content remain compatible; incompatible threads MUST be dropped with their replies and the live selection cleared.
   MUST keep local notes separate from remote comments until publication is explicitly requested.
   MUST support file, hunk, and changed-line navigation.
   MUST preserve cursor and selection when switching layouts where the target line remains visible.

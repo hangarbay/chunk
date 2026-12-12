@@ -31,6 +31,8 @@ type reviewModel struct {
 	threadAction        int
 	editingNoteID       string
 	replyParent         string
+	reload              func() ([]byte, error)
+	notice              string
 	lines               []string
 	lineNumbers         []diffLineNumbers
 	files               []reviewFile
@@ -172,6 +174,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch message := message.(type) {
 	case tea.KeyMsg:
+		m.notice = ""
 		if m.showPrefs {
 			switch message.String() {
 			case "esc", "/":
@@ -230,10 +233,12 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectedNote = ""
 			m.threadActionsActive = false
 		case "r":
-			if note := m.selectedNoteAtScroll(); note != nil {
+			if note := m.focusedNote(); note != nil {
 				m.replyParent = note.id
 				m.noteDraft = ""
 				m.composerActive = true
+			} else {
+				m.refresh()
 			}
 		case "d", "delete":
 			m.deleteFocusedNote()
@@ -641,6 +646,76 @@ func (m reviewModel) noteThreadAtMouseY(mouseY int) string {
 	return ""
 }
 
+func (m reviewModel) focusedNote() *reviewNote {
+	for index := range m.notes {
+		if m.notes[index].id == m.selectedNote && m.notes[index].replyTo == "" {
+			return &m.notes[index]
+		}
+	}
+	return nil
+}
+
+func (m *reviewModel) refresh() {
+	if m.reload == nil {
+		m.notice = "Refresh unavailable: the patch came from standard input"
+		return
+	}
+	patch, err := m.reload()
+	if err != nil {
+		m.notice = fmt.Sprintf("Refresh failed: %v", err)
+		return
+	}
+	text := strings.TrimSuffix(string(patch), "\n")
+	var lines []string
+	if text != "" {
+		lines = strings.Split(text, "\n")
+	}
+	m.patch = string(patch)
+	m.lines = lines
+	m.files = parseReviewFiles(lines)
+	m.lineNumbers = parseLineNumbers(lines)
+	m.notes = compatibleNotes(m.files, lines, m.notes)
+	m.selectionActive = false
+	m.hoveredRow = -1
+	if m.focusedNote() == nil {
+		m.selectedNote = ""
+	}
+	m.clampScroll()
+	m.viewTop = m.scroll
+	m.updateCurrentFile()
+}
+
+func compatibleNotes(files []reviewFile, lines []string, notes []reviewNote) []reviewNote {
+	alive := make(map[string]bool, len(notes))
+	kept := make([]reviewNote, 0, len(notes))
+	for _, note := range notes {
+		if note.replyTo == "" && noteAnchorValid(files, lines, note) {
+			alive[note.id] = true
+			kept = append(kept, note)
+		}
+	}
+	for _, note := range notes {
+		if note.replyTo != "" && alive[note.replyTo] {
+			kept = append(kept, note)
+		}
+	}
+	return kept
+}
+
+func noteAnchorValid(files []reviewFile, lines []string, note reviewNote) bool {
+	if note.start < 0 || note.end < note.start || note.end >= len(lines) {
+		return false
+	}
+	anchored := false
+	for _, file := range files {
+		if file.path == note.filePath && note.start >= file.start && note.end < file.end {
+			anchored = true
+			break
+		}
+	}
+	return anchored && lineSelectionHasDiff(lines, note.start, note.end)
+}
+
 func (m reviewModel) selectedNoteAtScroll() *reviewNote {
 	if m.selectedNote != "" {
 		for index := range m.notes {
@@ -931,18 +1006,21 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 		output.WriteByte('\n')
 		contentLines = append(contentLines, "")
 	}
-	footer := "↑/↓ scroll · click/drag select · c comment · r reply · q quit"
+	footer := "↑/↓ scroll · click/drag select · c comment · r refresh · q quit"
 	if width >= 92 {
-		footer = "↑/↓ scroll  ·  click row to select  ·  drag range  ·  c comment  ·  r reply  ·  q quit"
+		footer = "↑/↓ scroll  ·  click row to select  ·  drag range  ·  c comment  ·  r refresh  ·  q quit"
 	} else if width < 64 {
-		footer = "j/k scroll · c comment · q quit"
+		footer = "j/k scroll · c comment · r refresh · q quit"
 	}
 	if m.selectedNote != "" && !m.composerActive {
 		if width >= 64 {
 			footer = "↑/↓ scroll · drag select · c comment · r reply · d delete · q quit"
 		} else {
-			footer = "c comment · d delete · q quit"
+			footer = "c comment · r reply · d delete · q quit"
 		}
+	}
+	if m.notice != "" {
+		footer = m.notice
 	}
 	output.WriteString(footerStyle.Width(width).MaxWidth(width).MaxHeight(1).Render(footer))
 	return output.String()
@@ -1081,7 +1159,7 @@ func (m reviewModel) threadActionsView() string {
 		}
 		body = sanitizeNote(strings.ReplaceAll(note.body, "\n", "↵ "))
 	}
-	entries := []string{"Edit", "Reply", "Delete"}
+	entries := []string{"Edit (e)", "Reply (r)", "Delete (d)"}
 	rows := []string{
 		title,
 		metaStyle.Width(width - 4).MaxWidth(width - 4).MaxHeight(1).Render(body),
@@ -1151,8 +1229,10 @@ func scrollbar(position, maximum, height int) string {
 	return strings.Repeat("│\n", thumbPosition) + "█" + strings.Repeat("\n│", height-thumbPosition-1)
 }
 
-func Start(patch []byte, noDiff bool) error {
-	program := tea.NewProgram(newReviewModel(patch, noDiff), tea.WithAltScreen(), tea.WithMouseCellMotion())
+func Start(patch []byte, noDiff bool, reload func() ([]byte, error)) error {
+	model := newReviewModel(patch, noDiff)
+	model.reload = reload
+	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := program.Run()
 	return err
 }

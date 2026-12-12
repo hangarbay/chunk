@@ -42,13 +42,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if readErr != nil {
 			return fmt.Errorf("read patch input: %w", readErr)
 		}
-		return tui.Start(patch, invocation.NoDiff)
+		return tui.Start(patch, invocation.NoDiff, nil)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("resolve current directory: %w", err)
 	}
-	patch, err := source.LoadWorkspace(cwd, source.Options{Staged: invocation.Staged, Unstaged: invocation.Unstaged, Nested: invocation.Nested, Paths: invocation.Paths})
+	options := source.Options{Staged: invocation.Staged, Unstaged: invocation.Unstaged, Nested: invocation.Nested, Paths: invocation.Paths}
+	patch, err := source.LoadWorkspace(cwd, options)
 	if err != nil {
 		return err
 	}
@@ -56,7 +57,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		_, err = io.Copy(stdout, bytes.NewReader(patch))
 		return err
 	}
-	return tui.Start(patch, invocation.NoDiff)
+	return tui.Start(patch, invocation.NoDiff, func() ([]byte, error) { return source.LoadWorkspace(cwd, options) })
 }
 
 func runReview(invocation cli.Invocation, stdout io.Writer) error {
@@ -68,16 +69,19 @@ func runReview(invocation cli.Invocation, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolve current directory: %w", err)
 	}
-	var patch []byte
+	var load func() ([]byte, error)
 	if invocation.Command == "diff" && len(invocation.Revisions) == 0 {
-		patch, err = source.LoadWorkspace(cwd, source.Options{Staged: invocation.Staged, Nested: invocation.Nested})
+		options := source.Options{Staged: invocation.Staged, Nested: invocation.Nested}
+		load = func() ([]byte, error) { return source.LoadWorkspace(cwd, options) }
 	} else {
 		repo, repoErr := source.FindRepository(cwd)
 		if repoErr != nil {
 			return fmt.Errorf("chunk %s needs a Git repository: %w", invocation.Command, repoErr)
 		}
-		patch, err = source.ReviewPatch(repo, source.Request{Command: invocation.Command, Revisions: invocation.Revisions, Pathspecs: invocation.Pathspecs, Staged: invocation.Staged})
+		request := source.Request{Command: invocation.Command, Revisions: invocation.Revisions, Pathspecs: invocation.Pathspecs, Staged: invocation.Staged}
+		load = func() ([]byte, error) { return source.ReviewPatch(repo, request) }
 	}
+	patch, err := load()
 	if err != nil {
 		return err
 	}
@@ -85,5 +89,5 @@ func runReview(invocation cli.Invocation, stdout io.Writer) error {
 		_, err := io.Copy(stdout, bytes.NewReader(patch))
 		return err
 	}
-	return tui.Start(patch, invocation.NoDiff)
+	return tui.Start(patch, invocation.NoDiff, load)
 }

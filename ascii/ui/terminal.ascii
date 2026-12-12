@@ -67,8 +67,9 @@ feature TerminalInterface
   MUST open the add-comment composer when a pointer drag is released over a multi-line range that contains diff content.
   MUST render the comment composer as a modal centered over the live diff view with a transparent backdrop: the diff rows, the active selection highlight, the header, and the footer MUST remain visible around the modal; the backdrop MUST NOT be dimmed or replaced by a blank canvas.
   MUST render finalized comment ranges with a persistent marker and color distinct from the live selection, and MUST exclude finalized rows from any new hover, click, or drag selection; only deleting the comment clears the finalized presentation.
-  MUST show a delete hint in the footer while a comment thread is focused.
-  MUST render the comment-thread actions modal as a centered overlay over the live diff with a transparent backdrop, visibly narrower than the comment composer, listing the thread anchor, the comment body, and the Edit, Reply, and Delete actions with the focused action marked.
+  MUST show the reply and delete hints in the footer only while a comment thread is focused, and the refresh hint otherwise.
+  MUST reload the displayed diff from its review source when r is pressed without a focused thread, keeping view preferences; when the input came from standard input or the reload fails, MUST report the reason in the footer instead of altering the view.
+  MUST render the comment-thread actions modal as a centered overlay over the live diff with a transparent backdrop, visibly narrower than the comment composer, listing the thread anchor, the comment body, and the Edit, Reply, and Delete actions with their keyboard hints and the focused action marked.
   MUST support clicking a comment/reply thread row to focus it and open its actions modal, clicking an action row to run it, and clicking outside the modal to dismiss it.
   MUST support clicking a comment/reply thread to focus it and clicking its reply action to compose a response.
   MUST support scrollbar thumb dragging when scrollbars are visible.
