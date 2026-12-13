@@ -35,10 +35,12 @@ feature TerminalInterface
   MUST fill addition rows with a muted green background, deletion rows with a muted red background, and metadata rows with a subdued panel background; background fills MUST extend to the terminal width.
   MUST show a vertical scrollbar at the right edge of the diff viewport, and scrollbar position MUST reflect the visible range and update with scrolling and resize.
   MUST provide a toggleable line-number setting, enabled by default, showing old/new line numbers when present and no number for synthetic repository labels or patch metadata.
-  MUST provide a centered preferences modal opened with `/`, close it with Escape, and toggle line numbers and diff rendering there; preferences changes are session-local for this initial modal.
+  MUST provide a centered preferences modal opened with `/`, close it with Escape, and toggle line numbers, diff rendering, and motion effects there; preferences changes are session-local for this initial modal.
   MUST render the preferences modal as a transparent-backdrop overlay on the live diff view, keeping diff rows visible around it exactly as the comment composer does.
   MUST disable interactive diff rendering when the `--no-diff` option is selected while keeping the terminal interface and quit control active.
   MUST present a fixed one-row header and fixed one-row contextual footer around the scrolling diff viewport; both MUST remain anchored during scrolling and resize.
+  MUST render a full-width bottom status banner, styled as a warning strip carrying the product name, the pending note count, and the fact that quitting discards those notes, whenever review notes are pending.
+  MUST reserve the last terminal row for the banner while it is shown, shrinking the diff viewport by exactly one row, and MUST render no banner row when no notes are pending.
   MUST fit each logical content row (diff line, file label, saved note, or reply) on exactly one viewport line, truncating overflowing text to the available width while keeping the row's background fill; the rendered view MUST NOT emit more physical lines than the terminal height.
   MUST update the pinned header to identify the file at the top of the visible diff viewport and show its addition/deletion counts.
   MUST use restrained semantic color, readable whitespace, aligned columns, and concise labels; it MUST NOT render placeholder source-code content when no diff is loaded.

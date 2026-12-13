@@ -1,6 +1,6 @@
 module configuration.preferences
 
-type Preferences = { theme: Text, layout: Text, compact_mode: Boolean, line_numbers: Boolean, wrap_lines: Boolean, transparent_background: Boolean, sidebar: Boolean, agent_notes: Boolean, exclude_untracked: Boolean, auto_split_min_width: Integer, tab_width: Integer, file_gap: Integer, hunk_gap: Integer, context_lines: Integer, watch_interval: Text, scrollbar: Text, mouse: Boolean, keybindings: Map<Text, Text> }
+type Preferences = { theme: Text, layout: Text, compact_mode: Boolean, line_numbers: Boolean, wrap_lines: Boolean, transparent_background: Boolean, sidebar: Boolean, agent_notes: Boolean, exclude_untracked: Boolean, auto_split_min_width: Integer, tab_width: Integer, file_gap: Integer, hunk_gap: Integer, context_lines: Integer, watch_interval: Text, scrollbar: Text, mouse: Boolean, motion_effects: Boolean, keybindings: Map<Text, Text> }
 type ConfigSource = GlobalConfig | RepositoryConfig | CommandLine | BuiltIn
 
 enum PreferenceError
@@ -31,7 +31,8 @@ feature MenusAndConfiguration
   MUST ship the built-in theme catalog with the palette names charmtone-pantera (the default), gruvbox-dark, keanu, kitt, rose-pine, rose-pine-moon, and rose-pine-dawn.
   MUST define every theme with semantic tokens for chrome, metadata text, additions, deletions, hunk headers, accent, scrollbar track and thumb, selected rows, note-covered rows, hovered rows, and modal fills.
   MUST expose theme, layout, compact mode, line-number, wrapping, transparency, sidebar, agent-note visibility, spacing, context, scrollbar, mouse, and keybinding settings through an interactive settings surface.
-  MUST in the initial TUI provide a session-local preferences pane that toggles line-number and diff visibility without persisting settings.
+  MUST in the initial TUI provide a session-local preferences pane that toggles line-number, diff visibility, and motion effects without persisting settings.
+  MUST default motion effects on for live interactive sessions and off for static and non-interactive surfaces.
   MUST support transient theme preview and explicit apply/cancel behavior.
   MUST present themes through a nested picker layer over the preferences pane: activating the theme row opens a picker listing every catalog theme one per row, with the applied theme marked current on its row, up and down moving the selection, and the picker itself rendering in the theme being previewed.
   MUST preview each theme live as the picker selection moves and apply the selected theme on Enter, and closing the picker or the preferences pane without applying reverts to the last applied theme.

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -41,6 +42,9 @@ type reviewModel struct {
 	width               int
 	height              int
 	viewTop             int
+	motion              *motionRun
+	motionOn            bool
+	plainCache          *string
 }
 
 type reviewNote struct {
@@ -75,7 +79,10 @@ func newReviewModel(patch []byte, noDiff bool) reviewModel {
 	if text != "" {
 		lines = strings.Split(text, "\n")
 	}
-	return reviewModel{patch: string(patch), lines: lines, files: parseReviewFiles(lines), noDiff: noDiff, lineNumber: true, lineNumbers: parseLineNumbers(lines), hoveredRow: -1, theme: DefaultTheme}
+	model := reviewModel{patch: string(patch), lines: lines, files: parseReviewFiles(lines), noDiff: noDiff, lineNumber: true, lineNumbers: parseLineNumbers(lines), hoveredRow: -1, theme: DefaultTheme}
+	rendered := ""
+	model.plainCache = &rendered
+	return model
 }
 
 // pal resolves the styles of the live preview, or of the applied theme when
@@ -179,28 +186,42 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateThreadActions(key)
 	}
 	switch message := message.(type) {
+	case motionFrameMsg:
+		return m.updateMotion(message)
 	case tea.KeyMsg:
 		m.notice = ""
 		if m.showThemePicker {
 			switch message.String() {
 			case "esc":
+				reverted := m.preview != "" && m.preview != m.theme
 				m.showThemePicker = false
 				m.preview = ""
+				if reverted {
+					m.startMotion(motionTriggerThemeChanged)
+				}
 			case "up", "k":
 				m.moveThemePick(-1)
+				m.startMotion(motionTriggerThemeChanged)
 			case "down", "j":
 				m.moveThemePick(1)
+				m.startMotion(motionTriggerThemeChanged)
 			case "enter", " ":
 				names := ThemeNames()
+				next := m.theme
 				if m.preview != "" {
-					m.theme = m.preview
+					next = m.preview
 				} else {
-					m.theme = names[m.themePick]
+					next = names[m.themePick]
 				}
+				changed := next != m.theme
 				m.preview = ""
+				m.theme = next
 				m.showThemePicker = false
+				if changed {
+					m.startMotion(motionTriggerThemeChanged)
+				}
 			}
-			return m, nil
+			return m, m.motionTickCmd()
 		}
 		if m.showPrefs {
 			switch message.String() {
@@ -210,7 +231,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			case "up", "k":
 				m.preferenceSelection = max(0, m.preferenceSelection-1)
 			case "down", "j":
-				m.preferenceSelection = min(2, m.preferenceSelection+1)
+				m.preferenceSelection = min(3, m.preferenceSelection+1)
 			case "enter", " ":
 				m.togglePreference(m.preferenceSelection)
 			}
@@ -267,6 +288,10 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.composerActive = true
 			} else {
 				m.refresh()
+				if m.notice == "" {
+					m.startMotion(motionTriggerReloadApplied)
+				}
+				return m, m.motionTickCmd()
 			}
 		case "d", "delete":
 			m.deleteFocusedNote()
@@ -630,41 +655,6 @@ func (m reviewModel) threadActionRowAt(mouseY, mouseX int) (int, bool) {
 	return index, true
 }
 
-func (m reviewModel) noteThreadAtMouseY(mouseY int) string {
-	if mouseY < 1 {
-		return ""
-	}
-	targetRow := mouseY - 1
-	renderedRow := 0
-	for index := m.scroll; index < len(m.lines) && renderedRow <= targetRow; index++ {
-		line := m.lines[index]
-		if isPatchPreamble(line) {
-			if strings.HasPrefix(line, "diff --git ") && fileHeaderAt(m.lines, index) != "" {
-				renderedRow++
-			}
-			continue
-		}
-		renderedRow++
-		for _, note := range m.notes {
-			if note.replyTo == "" && note.end == index {
-				if renderedRow == targetRow {
-					return note.id
-				}
-				renderedRow++
-				for _, reply := range m.notes {
-					if reply.replyTo == note.id {
-						if renderedRow == targetRow {
-							return note.id
-						}
-						renderedRow++
-					}
-				}
-			}
-		}
-	}
-	return ""
-}
-
 func (m reviewModel) focusedNote() *reviewNote {
 	for index := range m.notes {
 		if m.notes[index].id == m.selectedNote && m.notes[index].replyTo == "" {
@@ -822,6 +812,11 @@ func (m *reviewModel) togglePreference(index int) {
 		m.showThemePicker = true
 		m.themePick = themeIndex(m.theme)
 		m.preview = ThemeNames()[m.themePick]
+	case 3:
+		m.motionOn = !m.motionOn
+		if !m.motionOn {
+			m.motion = nil
+		}
 	}
 }
 
@@ -853,10 +848,20 @@ func (m reviewModel) pageSize() int {
 		return len(m.lines)
 	}
 	pageSize := m.height - 2
+	if m.bannerShown() {
+		pageSize--
+	}
 	if pageSize < 1 {
 		return 1
 	}
 	return pageSize
+}
+
+// bannerShown reports whether the chunk status banner claims the last
+// terminal row: pending notes live only in the session, so quitting
+// discards them.
+func (m reviewModel) bannerShown() bool {
+	return len(m.notes) > 0
 }
 
 func (m reviewModel) maxScroll() int {
@@ -897,6 +902,14 @@ func (m reviewModel) renderedRowsForLine(index int) int {
 }
 
 func (m reviewModel) View() string {
+	view := m.composeView()
+	if m.plainCache != nil {
+		*m.plainCache = view
+	}
+	return paintMotion(view, m.motion, time.Now())
+}
+
+func (m reviewModel) composeView() string {
 	if m.width < 1 {
 		m.width = 80
 	}
@@ -972,7 +985,11 @@ func (m reviewModel) overlayModal(base, modal string) string {
 		left = 0
 	}
 	top := 1
-	if band := len(rows) - 2; band > len(modalRows) {
+	band := len(rows) - 2
+	if m.bannerShown() {
+		band--
+	}
+	if band > len(modalRows) {
 		top += (band - len(modalRows)) / 2
 	}
 	for index, modalRow := range modalRows {
@@ -1015,7 +1032,7 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 	}
 	visibleLines := m.pageSize()
 	if m.height > 0 {
-		visibleLines = max(m.height-2, 1)
+		visibleLines = max(visibleLines, 1)
 	}
 	output.WriteString(p.header.Width(width).MaxWidth(width).MaxHeight(1).Render(headerText))
 	output.WriteByte('\n')
@@ -1088,7 +1105,28 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 		footer = m.notice
 	}
 	output.WriteString(p.footer.Width(width).MaxWidth(width).MaxHeight(1).Render(footer))
+	if m.bannerShown() {
+		output.WriteByte('\n')
+		output.WriteString(m.bannerRow(width))
+	}
 	return output.String()
+}
+
+// bannerRow is the fixed strip on the last terminal row shown while review
+// notes are pending, in debt to crush's mode banner: a warning-colored
+// full-width bar naming the brand, the pending count, and the lost-on-quit
+// consequence.
+func (m reviewModel) bannerRow(width int) string {
+	p := m.pal()
+	label := "notes pending"
+	if len(m.notes) == 1 {
+		label = "note pending"
+	}
+	text := fmt.Sprintf(" chunk · %d %s · quitting discards them", len(m.notes), label)
+	if width < lipgloss.Width(text)+1 && width > 0 {
+		text = fmt.Sprintf(" chunk · %d %s", len(m.notes), label)
+	}
+	return p.removed.Width(width).MaxWidth(width).MaxHeight(1).Render(text)
 }
 
 func (m reviewModel) renderedFilenameRow(fileStart int, filename string, width int) string {
@@ -1098,6 +1136,41 @@ func (m reviewModel) renderedFilenameRow(fileStart int, filename string, width i
 		style = style.Background(p.hover)
 	}
 	return style.Render(" " + filename)
+}
+
+func (m reviewModel) noteThreadAtMouseY(mouseY int) string {
+	if mouseY < 1 {
+		return ""
+	}
+	targetRow := mouseY - 1
+	renderedRow := 0
+	for index := m.scroll; index < len(m.lines) && renderedRow <= targetRow; index++ {
+		line := m.lines[index]
+		if isPatchPreamble(line) {
+			if strings.HasPrefix(line, "diff --git ") && fileHeaderAt(m.lines, index) != "" {
+				renderedRow++
+			}
+			continue
+		}
+		renderedRow++
+		for _, note := range m.notes {
+			if note.replyTo == "" && note.end == index {
+				if renderedRow == targetRow {
+					return note.id
+				}
+				renderedRow++
+				for _, reply := range m.notes {
+					if reply.replyTo == note.id {
+						if renderedRow == targetRow {
+							return note.id
+						}
+						renderedRow++
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (m reviewModel) renderNote(note reviewNote, width int) string {
@@ -1279,6 +1352,10 @@ func (m reviewModel) preferencesView() string {
 	if m.noDiff {
 		diffValue = "Off"
 	}
+	motionValue := "Off"
+	if m.motionOn {
+		motionValue = "On"
+	}
 	themeValue := m.theme
 	if m.preview != "" {
 		themeValue = m.preview
@@ -1287,6 +1364,7 @@ func (m reviewModel) preferencesView() string {
 		fmt.Sprintf("%s Line numbers     [%s]", preferenceMarker(m.preferenceSelection == 0), lineNumberValue),
 		fmt.Sprintf("%s Diff rendering   [%s]", preferenceMarker(m.preferenceSelection == 1), diffValue),
 		fmt.Sprintf("%s Theme              [%s]", preferenceMarker(m.preferenceSelection == 2), themeValue),
+		fmt.Sprintf("%s Motion effects   [%s]", preferenceMarker(m.preferenceSelection == 3), motionValue),
 	}
 	rows := make([]string, 0, len(entries)+2)
 	rows = append(rows, header)
@@ -1330,6 +1408,7 @@ func (m reviewModel) scrollbar(position, maximum, height int) string {
 func Start(patch []byte, noDiff bool, reload func() ([]byte, error)) error {
 	model := newReviewModel(patch, noDiff)
 	model.reload = reload
+	model.motionOn = true
 	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := program.Run()
 	return err

@@ -1,0 +1,59 @@
+module ui.effects
+
+use domain.types
+use ui.terminal
+use configuration.preferences
+
+enum MotionTrigger
+  ReloadApplied
+  ThemeChanged
+
+feature MotionEffectsTransitions
+  input: MotionTrigger events, the rendered terminal view, terminal dimensions, and the motion preference
+  output: Terminal cells ornamented by a temporary bloom cell effect, and frame tick commands
+
+  architecture
+    Trigger Sources: emit MotionTrigger events from interface lifecycle changes
+    Motion Controller: holds at most one active transition with a deadline and progress
+    Frame Loop: schedules repaint ticks about every 33 milliseconds only while a transition is active
+    Effect Painter: applies bloomfx.dev/bloom fx cell effects to already rendered terminal cells
+    Trigger Sources feed Motion Controller
+    Motion Controller starts Frame Loop and rotates Effect Painter input
+    Effect Painter repaints the view each frame tick until the deadline
+
+  relationships none:
+    Motion components are transient terminal-session concerns and own no review-domain state.
+
+  MUST paint motion only with cell effects from the bloomfx.dev/bloom fx package applied directly to already rendered terminal cells.
+  MUST keep at most one transition active at any moment and replace the active transition when a newer trigger fires.
+  MUST render the view exactly as it renders without motion when no transition is active.
+  MUST place transition paintings so the rendered view keeps the same number of physical lines and the same content-row placement while any transition runs.
+  MUST finish every transition at most 1000 milliseconds after its trigger and stop scheduling frame ticks once the deadline is reached.
+  MUST NOT schedule any frame tick while no transition is active.
+  MUST play a CRT power-on reveal (fx.Unfold) across the whole frame when a user-requested reload successfully replaces the diff content while the motion preference is on.
+  MUST wash the new theme over the previously displayed frame behind a wave front (fx.Wave) sweeping from the top-left corner, its crest glowing, when a theme change swaps the live palette while the motion preference is on.
+  MUST keep unswept cells showing the previous frame during a theme wave, and MUST render the new theme plainly when no previous frame is recorded or its dimensions differ.
+  MUST NOT animate first display of the diff, comment saves, deletions, other note mutations, or advisory notices; those render plainly.
+  MUST keep a transition from starting or continuing while the motion preference is off.
+  MUST not paint when the terminal reports fewer than 2 columns or 2 rows.
+  MUST keep comments, notes, selections, scroll position, and review state unaltered by painting; the painter MUST NOT mutate review state.
+  MUST preserve unpainted rows cell for cell when a transition targets a sub-region.
+
+  operation StartMotion(trigger: MotionTrigger, frame: TerminalView) -> TerminalView
+    MUST replace any active transition when triggered and pass the frame through unchanged while motion is off or the frame is too small.
+
+  operation PaintFrame(frame: TerminalView, progress: Number between 0.0 and 1.0) -> TerminalView
+    MUST pass the frame through unchanged at progress 1.0.
+
+  example reload-unfold
+    user presses r and the reload succeeds => the new diff appears with the CRT power-on reveal while the header and footer stay anchored.
+
+  example theme-change-wave
+    user previews the next catalog theme with the down arrow in the theme picker => a glowing wave front sweeps from the top-left, the old theme visible ahead of it and the new theme behind, and repeating the step replaces the still-running wave.
+
+  example motion-off
+    user turns the Motion preference off in the session preferences pane => no transition starts or continues until it is turned on again.
+
+  open questions
+    Decide whether system-level reduced-motion terminal indicators (if any emerge) should automatically disable motion.
+    Decide whether effect speed or seed should become a persisted preference once configuration persistence lands.

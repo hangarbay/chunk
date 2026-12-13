@@ -6,6 +6,7 @@ use sources.loading
 use vcs.providers
 use vcs.history
 use ui.terminal
+use ui.effects
 use configuration.preferences
 use web.review
 use integrations.agents
