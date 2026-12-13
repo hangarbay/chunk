@@ -2,6 +2,7 @@ module review.workflows
 
 use domain.types
 use review.session
+use runtime.store
 
 feature ChangesetReview
   input: Changeset, navigation intents, layout preferences, and review annotations
@@ -12,13 +13,15 @@ feature ChangesetReview
     Review Session: owns current review state
     File Navigator: selects a file
     Diff Navigator: selects hunks and lines
-    Annotation Store: associates notes with locations
+    Annotation Store: persists notes with locations through the runtime.store session store
     Review User acts on Review Session
     Review Session coordinates File Navigator and Diff Navigator
     Review Session stores annotations in Annotation Store
 
   relationships
     ChangesetReview has-a 1 ReviewSession; ReviewSession has-a 0..* annotations; each annotation references 1 ReviewFile and 1 line range.
+
+  MUST persist annotations through the runtime.store session store and MUST NOT maintain a separate private note format.
 
   MUST provide a multi-file review stream and file-sidebar navigation.
   MUST support split, unified, and automatic layout selection.

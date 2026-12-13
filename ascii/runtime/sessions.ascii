@@ -1,40 +1,174 @@
 module runtime.sessions
 
-feature LiveSessionAndDaemon
-  input: Session registration, local client requests, and lifecycle commands
-  output: Text containing session metadata, review context, navigation results, reload results, or daemon status
+use domain.types
+use runtime.store
+
+type SessionId = Text
+type BuildId = Text
+type Epoch = Integer greater than or equal to 0
+type Flag = Set | Unset
+type SessionState = Opening | Active | Reload | Ending | Ended
+type Selector = { repo: ?domain.types.RepositoryRoot, session_id: ?SessionId, session_path: ?Text, source: ?Text }
+type Handshake = { build: BuildId, epoch: Epoch }
+type NoteHandle = { file: domain.types.FilePath, side: domain.types.Side, start: domain.types.LineNumber, end: domain.types.LineNumber, reply_to: ?SessionId }
+type MarkRange = { file: domain.types.FilePath, side: domain.types.Side, line: domain.types.LineNumber, start: Integer, end: Integer, tone: Text }
+type NavigateTarget = { file: ?domain.types.FilePath, hunk: ?Integer, old_line: ?domain.types.LineNumber, new_line: ?domain.types.LineNumber, note: ?Text, relative: ?Text }
+type ReloadCommand = { verb: Text, ref: ?Text, pathspec: ?Text, source: ?Text }
+type EventKind = FocusChanged | NoteChanged | MarkChanged | ContentReloaded | SessionOpened | SessionClosed
+type OperationError = UnknownSession | AmbiguousSession | StaleEpoch | BuildMismatch | ClaimHeld | InvalidAnchor | NotFound | NotReloadable
+type OperationResult = { ok: Flag, session: ?SessionId, epoch: ?Epoch, data: ?Text, error: ?OperationError }
+
+feature TuiSessionLifecycle
+  input: Text containing launch arguments, socket connections, and inbound control frames
+  output: Text containing session store rows, handshake values, and named operation errors
 
   architecture
-    TUI Session: owns one active review
-    Local Daemon: brokers registered sessions
-    Session Client: requests session data and actions
-    Credential Store: protects local control access
-    TUI Session registers with Local Daemon
-    Session Client authenticates through Credential Store
-    Local Daemon routes requests to TUI Session
+    Session Store: the runtime.store SQLite database holding session and note rows
+    Session Row: per-session lifecycle record inserted at open and deleted at exit or after a failed liveness probe
+    Session Socket: per-session unix socket under ~/.chunk/run the TUI listens on with mode 0600
+    Writer Slot: the single in-memory controller position the TUI grants to the first bound agent bridge
+    Note Row: durable per-repository, per-diff review note that outlives any live session
+    TUI inserts Session Row into Session Store at open
+    TUI listens on Session Socket and applies frames in user-input order
+    TUI grants the Writer Slot when an agent bridge binds and mirrors its pid to the session row
+    TUI deletes Session Row at clean exit
+    TUI persists review notes as Note Rows independent of liveness
 
   relationships
-    Local Daemon has-a 0..* TUI Session; each TUI Session has-a 1 private credential.
+    Each Session Row references exactly 1 Session Socket; the writer slot lives in the TUI and is mirrored to the row's writer_pid for visibility, with table and column definitions in runtime.store.
+    Only sessions in state Active or Reload accept mutating frames; Opening and Ending accept handshakes only; Ended deletes the row.
 
-  MUST provide live session list and inspect operations when live-session integration is enabled.
-  MUST provide context and review export, with optional patch and notes only when explicitly requested.
-  MUST provide guarded session navigation to file, hunk, old-side line, new-side line, comment, and next/previous annotated locations.
-  MUST provide explicit session reload operations for supported review commands.
-  MUST allow session targeting by repository path or session identifier.
-  MUST support session inspection by active window/session path where the runtime exposes it.
-  MUST keep multiple active sessions for one repository distinguishable.
-  MUST report daemon/runtime version mismatch and require explicit confirmation before restarting a compatible service.
-  MUST return versioned structured responses and structured operation errors when JSON output is selected.
-  MUST bind the daemon to loopback by default.
-  MUST require explicit unsafe opt-in before non-loopback binding.
-  MUST authenticate control requests and protect session credentials from unrelated users.
-  MUST provide daemon status and controlled restart operations if daemon management is included.
-  MUST release session registrations and credentials when the owning session ends.
+  state status: SessionState
 
-  example unauthorized-request
-    request lacks a valid session credential => return authorization error and make no session change.
+  MUST keep all cross-process session state in the runtime.store SQLite session store and MUST NOT duplicate authoritative state elsewhere.
+  MUST place session socket files under ~/.chunk/run so paths stay within unix socket length limits and MUST keep the socket the only frame transport.
+  MUST open by inserting the session row with repository root, session path, process id, socket path, build identifier, and start time, in state Opening, in one committed transaction before the socket accepts any frame.
+  MUST listen on one per-session unix socket with mode 0600 and MUST NOT run a central daemon process.
+  MUST surface store BusyTimeout as a structured retryable operation error and store VersionMismatch as a terminal operation error naming the required build.
+  MUST move the row to Active once the changeset is loaded and MUST increment the state epoch on every reload or content change.
+  MUST exchange build identifiers with every inbound connection and MUST reject frames that mutate state from a mismatched build with BuildMismatch naming both versions.
+  MUST grant the in-memory writer slot to the first agent bridge that binds and MUST downgrade every later bridge to read-only with a ClaimHeld result naming the holder process id.
+  MUST mirror the granted writer slot's process id into the session row's writer_pid and MUST clear it when the slot is released.
+  MUST release the writer slot when the holder bridge's socket closes, since a closed socket proves the holder is gone.
+  MUST apply every inbound frame through the same ordering as user input so remote frames and keystrokes form one total order.
+  MUST move the row to Ended and delete the session row on clean exit.
+  MUST delete the session row and its writer_pid mirror through the runtime.store prune operation whenever an operation encounters a row past Opening whose socket connection fails.
+  MUST write every note mutation to its note row in the same transaction as the in-memory change so notes remain queryable after the session is gone.
+
+  operation OpenSession(record: runtime.store.SessionRow) -> OperationResult
+    MUST commit the session row and begin listening before returning success.
+    MUST reject a duplicate identifier with UnknownSession and create no socket.
+
+  operation CloseSession(id: SessionId) -> OperationResult
+    MUST delete the session row, then stop listening, and MUST leave note rows intact.
+
+  operation Heartbeat(id: SessionId) -> Handshake
+    MUST return the current build identifier and epoch without changing state.
+
+  example crash-leaves-stale-row
+    a TUI process is killed after its row is committed => the next client connect to the recorded socket is refused, the encountering operation prunes the row through runtime.store, and no verb can target the dead session.
+
+  example holder-death-releases-slot
+    the bound bridge process is killed => the TUI observes socket close, frees the writer slot, clears writer_pid, and the next bridge binds as writer without any supersession step.
+
+  example build-handshake-mismatch
+    an older-build bridge sends a note.add to a newer TUI => the TUI returns BuildMismatch naming both build identifiers and applies nothing.
+
+feature SessionControlApi
+  input: Text containing a selector and one request frame naming an operation and its arguments
+  output: Text containing a versioned structured result, a pushed event, or a named operation error
+
+  architecture
+    MCP Bridge: translates agent tool calls into session operation frames
+    Operation Router: resolves the selector and dispatches one frame to one operation
+    TUI Session: executes the operation through the shared total order and returns a result frame
+    MCP Bridge resolves one session and dials its socket directly
+    Operation Router dispatches to the TUI Session
+    TUI Session returns a result or pushes a subscribed event
+
+  relationships
+    Every operation targets exactly 1 live session resolved from a Selector, or returns AmbiguousSession naming the candidates.
+    A mutating frame carries 1 current epoch; a read operation needs no writer slot.
+
+  MUST expose one operation per capability so an MCP bridge maps a single tool call to a single frame.
+  MUST ship the interactive review, session client, and agent bridge as modes of the one distributed `chunk` binary, started by an agent host with a single config entry and no separate artifact.
+  MUST reserve the stdout of the bridge mode for protocol traffic and route its diagnostics to a log file.
+  MUST resolve the target session from the selector before dispatch and MUST return AmbiguousSession naming candidate identifiers when more than one live session matches.
+  MUST let a bridge that starts before its review opens retry its working-directory match against the session store at bounded intervals until a live session row appears.
+  MUST frame every request, response, and push as newline-delimited JSON carrying a request identifier and shaped for direct translation to the agent protocol.
+  MUST accept an epoch on every mutating operation and MUST reject a stale epoch with StaleEpoch and no state change.
+  MUST grant read-only results to callers that lack the writer slot and MUST reject mutating operations from a read-only bridge with ClaimHeld.
+  MUST count note line targets and mark range offsets in runes and MUST classify notes with chunk's Local versus RemoteReview vocabulary.
+  MUST push each subscribed EventKind to the bound bridge without a client request on the same connection.
+  MUST offer patch text and note contents from the review export only when explicitly requested.
+
+  operation ListSessions() -> List<runtime.store.SessionRow>
+    MUST return only rows whose socket is currently connectable and MUST delete stale rows it discovers during the scan.
+
+  operation GetSession(selector: Selector) -> runtime.store.SessionRow
+    MUST return the resolved record or UnknownSession when no live session matches.
+
+  operation GetContext(selector: Selector) -> OperationResult
+    MUST return the current focus, layout, and counts without changing state.
+
+  operation ExportReview(selector: Selector, include_patch: Flag, include_notes: Flag) -> OperationResult
+    MUST return file and hunk structure by default and include patch text or notes only when the matching flag is Set.
+
+  operation Navigate(selector: Selector, target: NavigateTarget) -> OperationResult
+    MUST require file plus exactly one of hunk, old_line, or new_line for absolute targets, all 1-based, and MUST allow note or relative targets without a file.
+
+  operation ReloadSession(selector: Selector, command: ReloadCommand) -> OperationResult
+    MUST run the replacement command only from a source the selector permits and MUST bump the epoch on success.
+
+  operation AddNote(selector: Selector, anchor: NoteHandle, body: Text, author: Text) -> OperationResult
+    MUST validate the anchor against the active changeset and return InvalidAnchor without persisting when it is out of range or unknown.
+
+  operation ApplyNotes(selector: Selector, batch: Text) -> OperationResult
+    MUST apply the validated batch in one store transaction and MUST reject the batch atomically on any invalid anchor.
+
+  operation ListNotes(selector: Selector, author: Text, file: ?domain.types.FilePath) -> OperationResult
+    MUST read note rows from the store so results are available whether or not any session is live.
+
+  operation RemoveNote(selector: Selector, note_id: Text) -> OperationResult
+    MUST remove the note and its replies and MUST be a no-op returning NotFound when the identifier is absent.
+
+  operation ClearNotes(selector: Selector, file: ?domain.types.FilePath, include_user: Flag) -> OperationResult
+    MUST require an explicit confirmation argument and MUST otherwise return without changing the store.
+
+  operation AddMark(selector: Selector, range: MarkRange) -> OperationResult
+    MUST paint a visual-only rune-offset range and MUST drop that file's marks when a later reload changes its content.
+
+  operation ClearMarks(selector: Selector, file: ?domain.types.FilePath) -> OperationResult
+    MUST remove all marks or only those on the named file when a file is given.
+
+  operation Subscribe(selector: Selector, events: List<EventKind>) -> OperationResult
+    MUST stream only the named event kinds to the bound bridge until it disconnects.
+
+  operation PostChat(selector: Selector, text: Text) -> OperationResult
+    MUST deliver an ephemeral channel message distinct from a persisted note and MUST NOT store it as a review anchor.
+
+  sequence bridge-control-roundtrip
+          +----------+                    +----------+
+          |  Bridge  |                    | Session  |
+          +-----+----+                    +-----+----+
+                |                               |
+                | hello(build)                  |
+                |------------------------------>|
+                |      handshake + epoch        |
+                |<------------------------------|
+                | note.add(file,line,body)      |
+                |------------------------------>|
+                |       note id + epoch         |
+                |<------------------------------|
+
+  example stale-epoch-write
+    a bridge holding epoch 118 sends AddNote after a reload bumped the session to 119 => StaleEpoch is returned and no note is created.
+
+  example read-only-claimant-mutation
+    a second bridge bound read-only calls ReloadSession => ClaimHeld names the current holder and the review contents stay unchanged.
 
   open questions
-    Decide daemon/session broker scope and which external agent protocols are compatibility goals.
-    Define transport, credential storage, message signing, port selection, and multi-user behavior.
-    Define reload source validation and whether a session can be controlled by more than one client.
+    Decide whether a version-mismatched TUI rejects only mutating frames or refuses registration entirely.
+    Decide whether a live TUI auto-reloads on observed file changes or reload stays explicit.
+    Decide whether mark ranges persist as rows or stay in-memory until a reload drops them.
+    Decide whether mark tones (match, info, warning, error, dim) map onto semantic theme roles.

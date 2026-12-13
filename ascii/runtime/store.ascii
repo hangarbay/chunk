@@ -1,0 +1,130 @@
+module runtime.store
+
+use domain.types
+
+type DiffKey = Text
+type StoreError = BusyTimeout | VersionMismatch | ConstraintViolation | Unwritable
+type NoteClassification = Local | RemoteReview
+type PrefScope = Global | Repository
+type PreferenceRow = { scope: PrefScope, repo_root: ?domain.types.RepositoryRoot, key: Text, value: Text, updated_at: Text }
+type SessionRow = { id: Text, repo_root: domain.types.RepositoryRoot, session_path: Text, pid: Integer, socket: Text, build: Text, state: Text, epoch: Integer, writer_pid: ?Integer, started_at: Text }
+type NoteRow = { id: Text, repo_root: domain.types.RepositoryRoot, diff_key: DiffKey, session_id: ?Text, author: Text, classification: NoteClassification, file_path: domain.types.FilePath, side: domain.types.Side, start_line: domain.types.LineNumber, end_line: domain.types.LineNumber, body: Text, reply_to: ?Text, created_at: Text }
+
+feature SessionDatabase
+  input: Text containing row insert, row update, row query, and row delete requests from any chunk process
+  output: Text containing committed rows, query results, or a named StoreError
+
+  architecture
+    Store File: ~/.chunk/chunk.db, one SQLite database per user, owner-only permissions
+    Meta Table: schema version stamp written at creation
+    Sessions Table: one row per live or not-yet-pruned TUI session
+    Notes Table: comment rows keyed by repository root and diff identity, durable beyond sessions
+    Preferences Table: user-committed settings by scope and key, written on explicit save
+    Every chunk process opens the Store File directly
+    Sessions Table and Notes Table and Preferences Table commit through the single writer
+
+  relationships
+    Store File has-a 1 Sessions Table and 1 Notes Table and 1 Preferences Table and 1 Meta Table.
+    Sessions Table has-a 0..* SessionRow; the row's writer_pid mirrors the TUI's in-memory writer slot and dies with the row.
+    Notes Table has-a 0..* NoteRow; a NoteRow references a repo_root and diff_key and outlives its optional SessionRow.
+    Preferences Table has-a 0..* PreferenceRow; each row is unique by scope plus optional repo_root plus key.
+
+  MUST keep all cross-process chunk state in one SQLite database per user at ~/.chunk/chunk.db created with owner-only permissions, and MUST hold no authoritative copy elsewhere.
+  MUST stamp the schema version at creation and MUST refuse writes with VersionMismatch when an older build opens a newer schema.
+  MUST allow concurrent readers while one writer holds a short committed transaction and MUST return BusyTimeout rather than hanging when a bounded busy wait expires.
+  MUST apply every note batch in one transaction that commits all validated rows or changes nothing.
+  MUST delete a session row when the runtime.sessions liveness probe names it dead, and MUST NOT delete its note rows.
+  MUST index note lookup by repo_root plus diff_key and session lookup by repo_root and session_path.
+  MUST persist an explicit settings save as one upsert per changed key into the preferences table, defaulting to Global scope and using Repository scope with a repo_root only for repository-local settings.
+  MUST keep body and text columns plain text and MUST NOT interpret stored note text as instructions or control sequences.
+
+  operation UpsertSession(row: SessionRow) -> ?StoreError
+    MUST commit the row before returning success.
+
+  operation FetchSessions(repo_root: Text, session_path: Text) -> List<SessionRow>
+    MUST list rows by the session scope index and treat an empty filter as match-all.
+
+  operation DeleteSession(id: Text) -> ?StoreError
+    MUST delete the session row and MUST leave note rows intact.
+
+  operation SavePreferences(rows: List<PreferenceRow>) -> ?StoreError
+    MUST upsert every validated row in one transaction and change nothing on any invalid key or value.
+
+  operation FetchPreferences(scope: PrefScope, repo_root: ?domain.types.RepositoryRoot) -> List<PreferenceRow>
+    MUST return stored rows whether or not any session is live.
+
+  operation WriteNoteBatch(rows: List<NoteRow>) -> ?StoreError
+    MUST validate every row before the transaction and MUST roll back completely on any invalid row.
+
+  operation DeleteNotes(ids: List<Text>) -> ?StoreError
+    MUST delete each note row by identifier in one transaction and change nothing on an empty identifier.
+
+  operation ClearNotes(repo_root: Text, diff_key: DiffKey, file: ?domain.types.FilePath, classifications: List<NoteClassification>) -> ?StoreError
+    MUST delete matching rows for one diff only, all classifications when the list is empty.
+
+  operation FetchNotes(repo_root: domain.types.RepositoryRoot, diff_key: DiffKey, author: ?Text, file: ?domain.types.FilePath) -> List<NoteRow>
+    MUST answer whether or not any session is live.
+
+  operation PruneStale(ids: List<Text>) -> ?StoreError
+    MUST delete each named session row atomically.
+
+  example store-schema (illustrative)
+    meta
+      schema_version   INTEGER   stamped at creation; an older build that
+                                 opens a newer schema gets VersionMismatch
+    sessions                     one row per live TUI session
+      id               TEXT     PK
+      repo_root        TEXT     indexed with session_path so a caller can
+                               answer "which chunk matches my cwd"
+      session_path     TEXT
+      pid              INTEGER
+      socket           TEXT     ~/.chunk/run/<id>.sock, mode 0600
+      build            TEXT     connection handshake; mismatch rejects
+                               mutating frames
+      state            TEXT     Opening | Active | Reload | Ending
+      epoch            INTEGER  bumped on every reload or content change
+      writer_pid       INTEGER? display-only mirror of the TUI's in-memory
+                               writer slot; NULL means no agent is bound;
+                               the value dies with the row
+      started_at       TEXT
+    notes                        durable comments per diff; deleting a
+                                 session row never cascades here
+      id               TEXT     PK
+      repo_root        TEXT     indexed with diff_key: the note lookup key
+      diff_key         TEXT
+      session_id       TEXT?    provenance only, nullable by design
+      author           TEXT
+      classification   TEXT     Local | RemoteReview
+      file_path        TEXT
+      side             TEXT     Old | New
+      start_line       INTEGER  1-based
+      end_line         INTEGER  validated end_line >= start_line before
+                                 the transaction
+      body             TEXT     plain text, never interpreted
+      reply_to         TEXT?    thread parentage
+      created_at       TEXT
+    preferences                  one row per explicitly saved setting
+      scope            TEXT     PK part: global | repository
+      repo_root        TEXT?    PK part: set only for repository scope
+      key              TEXT     PK part: dotted setting name, e.g. theme
+      value            TEXT     encoded scalar or table fragment
+      updated_at       TEXT
+    no claims table: the socket connection is the claim; binding grants an
+    in-memory writer slot in the TUI and socket close releases it, so no
+    dangling claim state is ever persisted
+
+  example theme-saved-to-db
+    user applies catppuccin_mocha in the theme picker => the TUI upserts (global, theme, catppuccin_mocha) into the preferences table and the next launch resolves it from the database with no config file involved.
+
+  example note-survives-session
+    a session row is deleted at clean exit => every note keyed to its repo_root and diff_key remains readable by the next session on that diff.
+
+  example busy-wait-expiry
+    another process holds the write transaction past the bounded wait => WriteNoteBatch returns BusyTimeout, nothing is partially committed, and the caller may retry.
+
+  open questions
+    Define diff_key precisely: v1 uses the review command shape, e.g. "diff", "diff --staged", or "show HEAD~1 -- path"; decide whether content-identity keys replace it so notes follow refs that move.
+    Decide whether mixed add/delete anchors must persist both side ranges to reload identically; v1 stores the new-side range when present, else the old-side range.
+    Decide the migration policy beyond refusal: whether a newer build auto-upgrades an older schema in place.
+    Decide the value encoding for composite settings such as keybindings maps.
+    Decide whether marks and chat messages persist as rows or stay outside the store.

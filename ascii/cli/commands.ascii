@@ -35,7 +35,7 @@ feature CommandLine
   MUST select static output when explicitly requested and provide a documented policy for non-interactive output.
   MUST return non-zero status for invalid arguments, source failures, and rendering failures.
   MUST keep help and version commands independent of repository discovery.
-  MUST provide commands for diff, show, log, status, open, patch, pager, difftool, stash show, remote review, session, daemon, markup, skill, update, completion, and feedback.
+  MUST provide commands for diff, show, log, status, open, patch, pager, difftool, stash show, remote review, session, note, mark, mcp, markup, skill, update, completion, and feedback.
   MUST route `chunk diff` and `chunk show` as review subcommands matching Hunk's argument shape: `diff [target] [-- <pathspec...>]`, `diff <from> <to>`, `diff --staged [-- <pathspec...>]`, and `show [target] [-- <pathspec...>]`, each loading the corresponding Git changeset and opening the interactive review unless static output is requested.
   MUST treat `--` inside review subcommands as the end of revisions and the start of pathspecs, and MUST default `show` to HEAD.
   MUST accept `--static`, `--no-diff`, and `--help` inside review subcommands, and MUST keep the existing flag-only invocation unchanged.

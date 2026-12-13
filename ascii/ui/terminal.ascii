@@ -39,7 +39,7 @@ feature TerminalInterface
   MUST render the preferences modal as a transparent-backdrop overlay on the live diff view, keeping diff rows visible around it exactly as the comment composer does.
   MUST disable interactive diff rendering when the `--no-diff` option is selected while keeping the terminal interface and quit control active.
   MUST present a fixed one-row header and fixed one-row contextual footer around the scrolling diff viewport; both MUST remain anchored during scrolling and resize.
-  MUST render a full-width bottom status banner, styled as a warning strip carrying the product name, the pending note count, and the fact that quitting discards those notes, whenever review notes are pending.
+  MUST render a full-width bottom status banner, styled as a warning strip carrying the product name and the pending note count, whenever review notes are pending; when the session persists notes to the runtime.store the strip MUST NOT claim that quitting discards them, and when no store is attached the strip MUST state the actual volatile fate.
   MUST reserve the last terminal row for the banner while it is shown, shrinking the diff viewport by exactly one row, and MUST render no banner row when no notes are pending.
   MUST fit each logical content row (diff line, file label, saved note, or reply) on exactly one viewport line, truncating overflowing text to the available width while keeping the row's background fill; the rendered view MUST NOT emit more physical lines than the terminal height.
   MUST update the pinned header to identify the file at the top of the visible diff viewport and show its addition/deletion counts.
@@ -248,3 +248,4 @@ feature TerminalInterface
     Define theme token names, built-in palette set, customization format, wrapping, search, copy behavior, and default shortcuts.
     Define fallback behavior when terminal mouse reporting is unavailable; keyboard operation remains mandatory.
     Decide whether mouse wheel events over a pane change focus or scroll it without changing focus.
+    Select banner copy that connotes saved-but-unaddressed notes now that the note store persists them.

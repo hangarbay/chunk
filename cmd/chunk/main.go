@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 var version = "dev"
@@ -42,7 +43,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if readErr != nil {
 			return fmt.Errorf("read patch input: %w", readErr)
 		}
-		return tui.Start(patch, invocation.NoDiff, nil)
+		return tui.Start(patch, invocation.NoDiff, nil, tui.ReviewTarget{})
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -57,7 +58,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		_, err = io.Copy(stdout, bytes.NewReader(patch))
 		return err
 	}
-	return tui.Start(patch, invocation.NoDiff, func() ([]byte, error) { return source.LoadWorkspace(cwd, options) })
+	return tui.Start(patch, invocation.NoDiff, func() ([]byte, error) { return source.LoadWorkspace(cwd, options) },
+		tui.ReviewTarget{RepoRoot: cwd, DiffKey: workspaceKey(invocation)})
+}
+
+func workspaceKey(invocation cli.Invocation) string {
+	key := "diff"
+	if invocation.Staged {
+		key += " --staged"
+	}
+	if invocation.Paths != "" {
+		key += " -- " + invocation.Paths
+	}
+	return key
+}
+
+func reviewKey(invocation cli.Invocation) string {
+	parts := append([]string{invocation.Command}, invocation.Revisions...)
+	if len(invocation.Pathspecs) > 0 {
+		parts = append(append(parts, "--"), invocation.Pathspecs...)
+	}
+	return strings.Join(parts, " ")
 }
 
 func runReview(invocation cli.Invocation, stdout io.Writer) error {
@@ -70,6 +91,7 @@ func runReview(invocation cli.Invocation, stdout io.Writer) error {
 		return fmt.Errorf("resolve current directory: %w", err)
 	}
 	var load func() ([]byte, error)
+	target := tui.ReviewTarget{RepoRoot: cwd, DiffKey: workspaceKey(invocation)}
 	if invocation.Command == "diff" && len(invocation.Revisions) == 0 {
 		options := source.Options{Staged: invocation.Staged, Nested: invocation.Nested}
 		load = func() ([]byte, error) { return source.LoadWorkspace(cwd, options) }
@@ -80,6 +102,7 @@ func runReview(invocation cli.Invocation, stdout io.Writer) error {
 		}
 		request := source.Request{Command: invocation.Command, Revisions: invocation.Revisions, Pathspecs: invocation.Pathspecs, Staged: invocation.Staged}
 		load = func() ([]byte, error) { return source.ReviewPatch(repo, request) }
+		target = tui.ReviewTarget{RepoRoot: repo, DiffKey: reviewKey(invocation)}
 	}
 	patch, err := load()
 	if err != nil {
@@ -89,5 +112,5 @@ func runReview(invocation cli.Invocation, stdout io.Writer) error {
 		_, err := io.Copy(stdout, bytes.NewReader(patch))
 		return err
 	}
-	return tui.Start(patch, invocation.NoDiff, load)
+	return tui.Start(patch, invocation.NoDiff, load, target)
 }

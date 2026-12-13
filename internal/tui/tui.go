@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"chunk/internal/store"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,20 +46,25 @@ type reviewModel struct {
 	viewTop             int
 	motion              *motionRun
 	motionOn            bool
+	persist             func(key, value string) error
+	store               *store.Store
+	storeRepo           string
+	storeDiff           string
 	plainCache          *string
 }
 
 type reviewNote struct {
-	id       string
-	filePath string
-	start    int
-	end      int
-	oldStart int
-	oldEnd   int
-	newStart int
-	newEnd   int
-	body     string
-	replyTo  string
+	id        string
+	filePath  string
+	start     int
+	end       int
+	oldStart  int
+	oldEnd    int
+	newStart  int
+	newEnd    int
+	body      string
+	replyTo   string
+	createdAt string
 }
 
 type reviewFile struct {
@@ -220,6 +227,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.theme = next
 				m.showThemePicker = false
 				if changed {
+					m.savePref(prefTheme, next)
 					m.startMotion(motionTriggerThemeChanged)
 				}
 			}
@@ -248,6 +256,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.showPrefs = true
 		case "l":
 			m.lineNumber = !m.lineNumber
+			m.savePref(prefLineNumbers, strconv.FormatBool(m.lineNumber))
 		case "c":
 			start, end := m.selectionStart, m.selectionEnd
 			if !m.selectionActive {
@@ -512,7 +521,9 @@ func (m *reviewModel) saveNote() {
 	if m.replyParent != "" {
 		for _, parent := range m.notes {
 			if parent.id == m.replyParent {
-				m.notes = append(m.notes, reviewNote{id: fmt.Sprintf("note-%d", len(m.notes)+1), filePath: parent.filePath, start: parent.start, end: parent.end, oldStart: parent.oldStart, oldEnd: parent.oldEnd, newStart: parent.newStart, newEnd: parent.newEnd, body: strings.TrimSpace(m.noteDraft), replyTo: parent.id})
+				note := reviewNote{id: nextNoteID(m.notes), filePath: parent.filePath, start: parent.start, end: parent.end, oldStart: parent.oldStart, oldEnd: parent.oldEnd, newStart: parent.newStart, newEnd: parent.newEnd, body: strings.TrimSpace(m.noteDraft), replyTo: parent.id, createdAt: nowStamp()}
+				m.notes = append(m.notes, note)
+				m.persistNotes(note)
 				m.selectionActive = false
 				m.selectedNote = parent.id
 				return
@@ -526,8 +537,10 @@ func (m *reviewModel) saveNote() {
 	}
 	file := m.files[fileIndexAtLine(m.files, start)]
 	oldStart, oldEnd, newStart, newEnd := selectionLineRanges(m.lineNumbers, start, end)
-	id := fmt.Sprintf("note-%d", len(m.notes)+1)
-	m.notes = append(m.notes, reviewNote{id: id, filePath: file.path, start: start, end: end, oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd, body: strings.TrimSpace(m.noteDraft)})
+	id := nextNoteID(m.notes)
+	note := reviewNote{id: id, filePath: file.path, start: start, end: end, oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd, body: strings.TrimSpace(m.noteDraft), createdAt: nowStamp()}
+	m.notes = append(m.notes, note)
+	m.persistNotes(note)
 	m.selectionActive = false
 	m.selectedNote = id
 }
@@ -539,13 +552,16 @@ func (m *reviewModel) deleteFocusedNote() {
 	}
 	id := note.id
 	kept := make([]reviewNote, 0, len(m.notes))
+	var removed []string
 	for _, candidate := range m.notes {
 		if candidate.id == id || candidate.replyTo == id {
+			removed = append(removed, candidate.id)
 			continue
 		}
 		kept = append(kept, candidate)
 	}
 	m.notes = kept
+	m.forgetNotes(removed)
 	m.selectedNote = ""
 }
 
@@ -557,6 +573,7 @@ func (m *reviewModel) applyNoteEdit() {
 	for index := range m.notes {
 		if m.notes[index].id == m.editingNoteID {
 			m.notes[index].body = body
+			m.persistNotes(m.notes[index])
 			return
 		}
 	}
@@ -687,7 +704,22 @@ func (m *reviewModel) refresh() {
 	m.lines = lines
 	m.files = parseReviewFiles(lines)
 	m.lineNumbers = parseLineNumbers(lines)
+	dropped := m.notes
 	m.notes = compatibleNotes(m.files, lines, m.notes)
+	var removed []string
+	for _, old := range dropped {
+		survives := false
+		for _, keep := range m.notes {
+			if keep.id == old.id {
+				survives = true
+				break
+			}
+		}
+		if !survives {
+			removed = append(removed, old.id)
+		}
+	}
+	m.forgetNotes(removed)
 	m.selectionActive = false
 	m.hoveredRow = -1
 	if m.focusedNote() == nil {
@@ -810,8 +842,10 @@ func (m *reviewModel) togglePreference(index int) {
 	switch index {
 	case 0:
 		m.lineNumber = !m.lineNumber
+		m.savePref(prefLineNumbers, strconv.FormatBool(m.lineNumber))
 	case 1:
 		m.noDiff = !m.noDiff
+		m.savePref(prefNoDiff, strconv.FormatBool(m.noDiff))
 	case 2:
 		m.showThemePicker = true
 		m.themePick = themeIndex(m.theme)
@@ -821,6 +855,7 @@ func (m *reviewModel) togglePreference(index int) {
 		if !m.motionOn {
 			m.motion = nil
 		}
+		m.savePref(prefMotion, strconv.FormatBool(m.motionOn))
 	}
 }
 
@@ -862,8 +897,8 @@ func (m reviewModel) pageSize() int {
 }
 
 // bannerShown reports whether the chunk status banner claims the last
-// terminal row: pending notes live only in the session, so quitting
-// discards them.
+// terminal row: pending notes always deserve a visible count, and the
+// strip's tail states what quitting actually does with them.
 func (m reviewModel) bannerShown() bool {
 	return len(m.notes) > 0
 }
@@ -1126,7 +1161,11 @@ func (m reviewModel) bannerRow(width int) string {
 	if len(m.notes) == 1 {
 		label = "note pending"
 	}
-	text := fmt.Sprintf(" chunk · %d %s · quitting discards them", len(m.notes), label)
+	suffix := "quitting discards them"
+	if m.store != nil {
+		suffix = "saved to chunk.db"
+	}
+	text := fmt.Sprintf(" chunk · %d %s · %s", len(m.notes), label, suffix)
 	if width < lipgloss.Width(text)+1 && width > 0 {
 		text = fmt.Sprintf(" chunk · %d %s", len(m.notes), label)
 	}
@@ -1409,10 +1448,15 @@ func (m reviewModel) scrollbar(position, maximum, height int) string {
 	return strings.Join(rows, "\n")
 }
 
-func Start(patch []byte, noDiff bool, reload func() ([]byte, error)) error {
+func Start(patch []byte, noDiff bool, reload func() ([]byte, error), target ReviewTarget) error {
 	model := newReviewModel(patch, noDiff)
 	model.reload = reload
 	model.motionOn = true
+	if st, err := store.Open("", store.Options{}); err == nil {
+		defer st.Close()
+		model.attachStore(st)
+		model.attachNotes(st, target.RepoRoot, target.DiffKey)
+	}
 	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := program.Run()
 	return err

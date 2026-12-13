@@ -2,6 +2,7 @@ module integrations.agents
 
 use domain.types
 use review.session
+use runtime.sessions
 
 feature AgentReviewNotes
   input: Active review session and agent-produced annotations
@@ -34,7 +35,7 @@ feature AgentReviewNotes
   MUST allow navigation to the file and line range referenced by a note.
   MUST reject malformed or out-of-review note anchors without changing the review.
   MUST NOT execute agent-provided commands or treat note text as trusted instructions.
-  SHOULD support a live session interface for agent tools to discover the active review and submit notes.
+  MUST expose agent-facing session capabilities as the runtime.sessions SessionControlApi operations reached through the `chunk mcp` bridge, one tool per operation.
   MUST distinguish agent notes, user-authored local notes, and remote review comments visually and in stored data.
   MUST require explicit experimental opt-in for rich note markup and preserve a plain-text summary fallback.
 
@@ -42,6 +43,6 @@ feature AgentReviewNotes
     agent note references an unknown file => note is reported as invalid and is not displayed as an anchored review note.
 
   open questions
-    Define agent note schema, author identity, lifecycle, update/removal behavior, and live-session protocol.
+    Define agent note schema, author identity, lifecycle, update/removal behavior, and note classification mapping onto the store's Local versus RemoteReview.
     Decide whether to provide an installable review skill and helper commands or document an interoperable external workflow.
     Define whether notes are persisted and whether an agent can access the repository beyond the selected diff.

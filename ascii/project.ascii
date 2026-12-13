@@ -11,6 +11,7 @@ use configuration.preferences
 use web.review
 use integrations.agents
 use runtime.sessions
+use runtime.store
 use content.markup
 use packaging.distribution
 use testing.strategy
