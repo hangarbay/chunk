@@ -51,11 +51,20 @@ func TestReviewModelColoredDiff(t *testing.T) {
 	model := newReviewModel([]byte("diff --git a/file b/file\n-old\n+new\n context"), false)
 	model.width = 99
 	view := model.View()
-	for _, text := range []string{"file\x1b[0m", "old", "new", "context", "q quit", "\x1b[48;2;72;42;50m", "\x1b[48;2;24;59;50m"} {
+	theme := themeByName(model.theme)
+	for _, text := range []string{"file\x1b[0m", "old", "new", "context", "q quit", trueColorBg(theme.DelBg), trueColorBg(theme.AddBg)} {
 		if !strings.Contains(view, text) {
 			t.Errorf("view missing %q: %q", text, view)
 		}
 	}
+}
+
+// trueColorBg builds the CSI background sequence lipgloss paints a color
+// with on a true-color terminal, so assertions follow the active tint
+// instead of one hand-picked palette.
+func trueColorBg(color lipgloss.Color) string {
+	rendered := lipgloss.NewStyle().Background(color).Render("x")
+	return rendered[:strings.Index(rendered, "x")]
 }
 
 func TestReviewModelHeaderRemainsFixedAndTracksVisibleFile(t *testing.T) {
@@ -185,11 +194,12 @@ func TestReviewModelRendersSharedLineNumberColumn(t *testing.T) {
 	if strings.Contains(view, "10   20") || strings.Contains(view, "11   ") {
 		t.Errorf("view still renders two line-number columns: %q", view)
 	}
-	removed := lipgloss.NewStyle().Foreground(lipgloss.Color("#FFC0C8")).Background(lipgloss.Color("#482A32")).Render("   11 deleted")
+	p := model.pal()
+	removed := p.removed.Render("   11 deleted")
 	if !strings.Contains(view, removed) {
 		t.Errorf("deleted row lost its removal color: %q", view)
 	}
-	added := lipgloss.NewStyle().Foreground(lipgloss.Color("#B8F1D7")).Background(lipgloss.Color("#183B32")).Render("   21 added")
+	added := p.added.Render("   21 added")
 	if !strings.Contains(view, added) {
 		t.Errorf("added row lost its addition color: %q", view)
 	}

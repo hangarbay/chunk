@@ -1,10 +1,18 @@
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"fmt"
+	"math"
+	"sync"
+
+	"github.com/charmbracelet/lipgloss"
+	tint "github.com/lrstanley/bubbletint/v2"
+)
 
 // Theme is one named palette. Every color is semantic: a theme names the role
-// it paints, and the renderer turns roles into styles, so palettes stay
-// interchangeable the way Crush themes are.
+// it paints, and the renderer turns roles into styles. Themes are no longer
+// hand-authored; each one is derived from a bubbletint tint so the catalog
+// stays correct on palettes nobody picked colors for.
 type Theme struct {
 	Name string
 	// Header chrome: the pinned file bar.
@@ -38,202 +46,78 @@ type Theme struct {
 }
 
 // DefaultTheme is the theme used when nothing is configured.
-const DefaultTheme = "charmtone-pantera"
+const DefaultTheme = "catppuccin_mocha"
 
-// builtinThemes is the catalog in display order. The palettes follow Crush's
-// themes: Charmtone Pantera, Gruvbox Dark, Keanu, KITT, and the three Rosé
-// Pine variants.
-func builtinThemes() []Theme {
-	return []Theme{
-		{
-			Name:       "charmtone-pantera",
-			HeaderBg:   "#303047",
-			HeaderFg:   "#F2F2F8",
-			MetaBg:     "#242432",
-			MetaFg:     "#B7B7C9",
-			FooterBg:   "#20202C",
-			FooterFg:   "#A0A0B8",
-			TrackFg:    "#3E3E55",
-			ThumbFg:    "#B7B7C9",
-			AddFg:      "#B8F1D7",
-			AddBg:      "#183B32",
-			DelFg:      "#FFC0C8",
-			DelBg:      "#482A32",
-			HunkFg:     "#8B75FF",
-			HunkBg:     "#2D2C36",
-			Accent:     "#8B75FF",
-			HeaderAdd:  "#12C78F",
-			HeaderDel:  "#D36C64",
-			PanelBg:    "#20202C",
-			HoverBg:    "#3A3A50",
-			NotedBg:    "#2E4361",
-			SelectedBg: "#483D70",
-		},
-		{
-			Name:       "gruvbox-dark",
-			HeaderBg:   "#3c3836",
-			HeaderFg:   "#ebdbb2",
-			MetaBg:     "#282828",
-			MetaFg:     "#a89984",
-			FooterBg:   "#1d2021",
-			FooterFg:   "#928374",
-			TrackFg:    "#504945",
-			ThumbFg:    "#a89984",
-			AddFg:      "#b8bb26",
-			AddBg:      "#38442a",
-			DelFg:      "#fb4934",
-			DelBg:      "#4a3028",
-			HunkFg:     "#d79921",
-			HunkBg:     "#3c3836",
-			Accent:     "#d3869b",
-			HeaderAdd:  "#b8bb26",
-			HeaderDel:  "#fb4934",
-			PanelBg:    "#282828",
-			HoverBg:    "#3c3836",
-			NotedBg:    "#3a4a4d",
-			SelectedBg: "#504945",
-		},
-		{
-			Name:       "keanu",
-			HeaderBg:   "#0e2415",
-			HeaderFg:   "#00ff41",
-			MetaBg:     "#000000",
-			MetaFg:     "#00d447",
-			FooterBg:   "#001507",
-			FooterFg:   "#00a838",
-			TrackFg:    "#183c22",
-			ThumbFg:    "#00d447",
-			AddFg:      "#7dffa6",
-			AddBg:      "#0e3a1c",
-			DelFg:      "#ff7a7a",
-			DelBg:      "#4a1616",
-			HunkFg:     "#c8ff4d",
-			HunkBg:     "#0e2415",
-			Accent:     "#00ff41",
-			HeaderAdd:  "#00ff41",
-			HeaderDel:  "#ff5252",
-			PanelBg:    "#000000",
-			HoverBg:    "#0e2415",
-			NotedBg:    "#123c33",
-			SelectedBg: "#24572f",
-		},
-		{
-			Name:       "kitt",
-			HeaderBg:   "#35151c",
-			HeaderFg:   "#f7f4f2",
-			MetaBg:     "#080609",
-			MetaFg:     "#d0c2c2",
-			FooterBg:   "#1e1015",
-			FooterFg:   "#a18989",
-			TrackFg:    "#3a1a20",
-			ThumbFg:    "#ffbf47",
-			AddFg:      "#8aefb4",
-			AddBg:      "#10291d",
-			DelFg:      "#ff7777",
-			DelBg:      "#391319",
-			HunkFg:     "#ffbf47",
-			HunkBg:     "#35151c",
-			Accent:     "#ff3535",
-			HeaderAdd:  "#6ee5a4",
-			HeaderDel:  "#ff4545",
-			PanelBg:    "#080609",
-			HoverBg:    "#1e1015",
-			NotedBg:    "#4a2020",
-			SelectedBg: "#592028",
-		},
-		{
-			Name:       "rose-pine",
-			HeaderBg:   "#2f2d3b",
-			HeaderFg:   "#e0def4",
-			MetaBg:     "#1f1d2e",
-			MetaFg:     "#908caa",
-			FooterBg:   "#191724",
-			FooterFg:   "#6e6a86",
-			TrackFg:    "#3f3d4c",
-			ThumbFg:    "#908caa",
-			AddFg:      "#9ccfd8",
-			AddBg:      "#20303c",
-			DelFg:      "#eb6f92",
-			DelBg:      "#3a2431",
-			HunkFg:     "#c4a7e7",
-			HunkBg:     "#2f2d3b",
-			Accent:     "#c4a7e7",
-			HeaderAdd:  "#9ccfd8",
-			HeaderDel:  "#eb6f92",
-			PanelBg:    "#191724",
-			HoverBg:    "#2a2837",
-			NotedBg:    "#24384a",
-			SelectedBg: "#3f3d4c",
-		},
-		{
-			Name:       "rose-pine-moon",
-			HeaderBg:   "#38364b",
-			HeaderFg:   "#e0def4",
-			MetaBg:     "#2a2740",
-			MetaFg:     "#908caa",
-			FooterBg:   "#232136",
-			FooterFg:   "#6e6a86",
-			TrackFg:    "#47455a",
-			ThumbFg:    "#908caa",
-			AddFg:      "#9ccfd8",
-			AddBg:      "#2a3f4e",
-			DelFg:      "#ebbcba",
-			DelBg:      "#45283b",
-			HunkFg:     "#c4a7e7",
-			HunkBg:     "#38364b",
-			Accent:     "#c4a7e7",
-			HeaderAdd:  "#9ccfd8",
-			HeaderDel:  "#eb6f92",
-			PanelBg:    "#232136",
-			HoverBg:    "#2c2a40",
-			NotedBg:    "#2d4453",
-			SelectedBg: "#47455a",
-		},
-		{
-			Name:       "rose-pine-dawn",
-			HeaderBg:   "#dfdad9",
-			HeaderFg:   "#575279",
-			MetaBg:     "#f2e9e1",
-			MetaFg:     "#9893a5",
-			FooterBg:   "#faf4ed",
-			FooterFg:   "#9893a5",
-			TrackFg:    "#cecacd",
-			ThumbFg:    "#9893a5",
-			AddFg:      "#56949f",
-			AddBg:      "#dbeae9",
-			DelFg:      "#b4637a",
-			DelBg:      "#f2dede",
-			HunkFg:     "#907aa9",
-			HunkBg:     "#dfdad9",
-			Accent:     "#907aa9",
-			HeaderAdd:  "#56949f",
-			HeaderDel:  "#b4637a",
-			PanelBg:    "#faf4ed",
-			HoverBg:    "#f2e9e1",
-			NotedBg:    "#d5e5e2",
-			SelectedBg: "#cecacd",
-		},
-	}
+// curatedTintIDs is the theme catalog: well-known bubbletint tints, dark and
+// light, that cover the aesthetic range a diff reviewer needs. The picker
+// lists these in registry (alphabetical) order.
+var curatedTintIDs = []string{
+	"atom_one_dark",
+	"ayu_mirage",
+	"carbonfox",
+	"catppuccin_frappe",
+	"catppuccin_latte",
+	"catppuccin_macchiato",
+	"catppuccin_mocha",
+	"dracula_plus",
+	"everforest_dark_med",
+	"everforest_light_med",
+	"gruvbox_dark",
+	"gruvbox_light",
+	"gruvbox_material_dark",
+	"i_term_2_solarized_dark",
+	"i_term_2_solarized_light",
+	"kanagawa_lotus",
+	"kanagawa_wave",
+	"monokai_pro",
+	"nord",
+	"rose_pine",
+	"tomorrow_night",
+	"tokyo_night",
+}
+
+var (
+	registryOnce sync.Once
+	tintRegistry *tint.Registry
+)
+
+// tintCatalog builds the bubbletint registry backing the theme catalog.
+func tintCatalog() *tint.Registry {
+	registryOnce.Do(func() {
+		tint.NewDefaultRegistry()
+		fallback, _ := tint.GetTint(DefaultTheme)
+		tints := make([]*tint.Tint, 0, len(curatedTintIDs))
+		for _, id := range curatedTintIDs {
+			if candidate, ok := tint.GetTint(id); ok {
+				tints = append(tints, candidate)
+			}
+		}
+		tintRegistry = tint.NewRegistry(fallback, tints...)
+	})
+	return tintRegistry
 }
 
 // ThemeNames lists the catalog in display order.
 func ThemeNames() []string {
-	var names []string
-	for _, theme := range builtinThemes() {
-		names = append(names, theme.Name)
-	}
-	return names
+	return tintCatalog().TintIDs()
 }
 
-// themeByName resolves a catalog name, falling back to the default theme so
-// unknown configuration never blanks the UI.
+// themeByName resolves a catalog name through the tint registry, falling back
+// to the default tint so unknown configuration never blanks the UI.
 func themeByName(name string) Theme {
-	for _, theme := range builtinThemes() {
-		if theme.Name == name {
-			return theme
-		}
+	catalog := tintCatalog()
+	t, ok := catalog.GetTint(name)
+	if !ok {
+		t, _ = catalog.GetTint(DefaultTheme)
 	}
-	return builtinThemes()[0]
+	if t == nil {
+		return themeFromTint(&tint.Tint{
+			ID: DefaultTheme, Dark: true,
+			Fg: &tint.Color{R: 0xE9, G: 0xE9, B: 0xF3, A: 0xFF},
+			Bg: &tint.Color{R: 0x28, G: 0x2A, B: 0x36, A: 0xFF},
+		})
+	}
+	return themeFromTint(t)
 }
 
 // themeIndex locates a catalog name, defaulting to the first entry.
@@ -244,6 +128,60 @@ func themeIndex(name string) int {
 		}
 	}
 	return 0
+}
+
+// themeFromTint derives the semantic roles from a tint's palette: chrome is
+// the background stepped toward the foreground, washes blend the status hues
+// into the background so they read on dark and light tints alike, and text
+// roles take the tint's own ANSI variants.
+func themeFromTint(t *tint.Tint) Theme {
+	fg := colorOr(t.Fg, tint.Color{R: 0xE9, G: 0xE9, B: 0xF3})
+	bg := colorOr(t.Bg, tint.Color{R: 0x28, G: 0x2A, B: 0x36})
+	theme := Theme{
+		Name:       t.ID,
+		HeaderBg:   blend(bg, fg, 0.12),
+		HeaderFg:   hex(fg),
+		MetaBg:     hex(bg),
+		MetaFg:     hex(colorOr(t.BrightBlack, fg)),
+		FooterBg:   blend(bg, fg, 0.05),
+		FooterFg:   hex(colorOr(t.BrightBlack, fg)),
+		TrackFg:    hex(colorOr(t.BrightBlack, fg)),
+		ThumbFg:    hex(fg),
+		AddFg:      hex(colorOr(t.BrightGreen, colorOr(t.Green, fg))),
+		AddBg:      blend(bg, colorOr(t.Green, fg), 0.24),
+		DelFg:      hex(colorOr(t.BrightRed, colorOr(t.Red, fg))),
+		DelBg:      blend(bg, colorOr(t.Red, fg), 0.24),
+		HunkFg:     hex(colorOr(t.BrightYellow, colorOr(t.Yellow, fg))),
+		HunkBg:     blend(bg, fg, 0.08),
+		Accent:     hex(colorOr(t.BrightPurple, colorOr(t.Purple, fg))),
+		HeaderAdd:  hex(colorOr(t.Green, colorOr(t.BrightGreen, fg))),
+		HeaderDel:  hex(colorOr(t.Red, colorOr(t.BrightRed, fg))),
+		PanelBg:    blend(bg, fg, 0.04),
+		HoverBg:    blend(bg, fg, 0.16),
+		NotedBg:    blend(bg, colorOr(t.Blue, fg), 0.30),
+		SelectedBg: blend(bg, colorOr(t.BrightPurple, fg), 0.34),
+	}
+	return theme
+}
+
+// colorOr dereferences an optional tint color.
+func colorOr(c *tint.Color, fallback tint.Color) tint.Color {
+	if c == nil {
+		return fallback
+	}
+	return *c
+}
+
+func hex(c tint.Color) lipgloss.Color {
+	return lipgloss.Color(c.Hex())
+}
+
+// blend mixes from toward to in sRGB, returning the lipgloss color.
+func blend(from, to tint.Color, amount float64) lipgloss.Color {
+	mix := func(a, b uint8) uint8 {
+		return uint8(math.Round(float64(a) + (float64(b)-float64(a))*amount))
+	}
+	return lipgloss.Color(fmt.Sprintf("#%02x%02x%02x", mix(from.R, to.R), mix(from.G, to.G), mix(from.B, to.B)))
 }
 
 // palette turns a theme into the reusable styles the renderer reads.

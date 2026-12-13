@@ -7,6 +7,7 @@ require (
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/lrstanley/bubbletint/v2 v2.1.0
 	github.com/muesli/termenv v0.16.0
 )
 

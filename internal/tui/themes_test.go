@@ -12,20 +12,26 @@ import (
 
 func TestThemeCatalog(t *testing.T) {
 	names := ThemeNames()
-	want := []string{"charmtone-pantera", "gruvbox-dark", "keanu", "kitt", "rose-pine", "rose-pine-moon", "rose-pine-dawn"}
-	if len(names) != len(want) {
-		t.Fatalf("catalog = %v, want %v", names, want)
+	if len(names) < 12 {
+		t.Fatalf("bubbletint catalog feels too small: %d themes", len(names))
 	}
-	for index, name := range want {
-		if names[index] != name {
-			t.Fatalf("catalog position %d = %q, want %q", index, names[index], name)
+	found := false
+	for index, name := range names {
+		if name == DefaultTheme {
+			found = true
+			if themeIndex(name) != index {
+				t.Fatalf("themeIndex(%q) = %d, want %d", name, themeIndex(name), index)
+			}
 		}
 		if themeByName(name).Name != name {
-			t.Fatalf("theme %q did not resolve", name)
+			t.Fatalf("tint %q did not resolve", name)
 		}
 	}
+	if !found {
+		t.Fatalf("catalog %v does not include the default theme %q", names, DefaultTheme)
+	}
 	if themeByName("nonexistent").Name != DefaultTheme {
-		t.Fatal("unknown theme did not fall back to the default")
+		t.Fatalf("unknown theme did not fall back to the default: %q", themeByName("nonexistent").Name)
 	}
 }
 
@@ -40,6 +46,8 @@ func pressKeys(t *testing.T, model reviewModel, keys ...string) reviewModel {
 
 func TestThemePreviewAppliesAndReverts(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.TrueColor)
+	names := ThemeNames()
+	next := names[(themeIndex(DefaultTheme)+1)%len(names)]
 	model := newReviewModel([]byte("diff --git a/f.go b/f.go\n@@ -1 +1 @@\n-old\n+new"), false)
 	model.width = 90
 	model.height = 12
@@ -58,8 +66,8 @@ func TestThemePreviewAppliesAndReverts(t *testing.T) {
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyDown})
 	model = updated.(reviewModel)
-	if model.preview != "gruvbox-dark" {
-		t.Fatalf("picker preview after down = %q, want gruvbox-dark", model.preview)
+	if model.preview != next {
+		t.Fatalf("picker preview after down = %q, want %q", model.preview, next)
 	}
 	if model.View() == defaultView {
 		t.Fatal("theme preview did not change the rendering")
@@ -84,7 +92,7 @@ func TestThemePreviewAppliesAndReverts(t *testing.T) {
 	model = updated.(reviewModel)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	model = updated.(reviewModel)
-	if model.showThemePicker || model.theme != "gruvbox-dark" || model.preview != "" {
+	if model.showThemePicker || model.theme != next || model.preview != "" {
 		t.Fatalf("enter did not apply the preview: picker=%v theme=%q preview=%q", model.showThemePicker, model.theme, model.preview)
 	}
 }
