@@ -11,7 +11,7 @@ feature IncrementalTestDrivenChanges
     Requirement Map: links behavior to ASCII requirements
     Unit Test Harness: exercises pure logic and boundaries
     TUI Test Harness: drives model messages and pointer/keyboard events
-    Integration Harness: verifies source/runtime wiring
+    Integration Harness: runs the packaged binary on a steep-emulated terminal to verify source/runtime wiring
     Change Proposal maps to Requirement Map
     Requirement Map drives Unit Test Harness and TUI Test Harness
     Harnesses report verification before the increment is accepted
@@ -24,6 +24,11 @@ feature IncrementalTestDrivenChanges
   MUST add or update a TUI test for every change that affects visible output, navigation, focus, keyboard/mouse interaction, resize, or terminal lifecycle.
   MUST test TUI behavior through deterministic model/update/view execution without requiring a human-operated terminal.
   MUST provide an integration/PTY harness for behaviors dependent on terminal protocol, rendering, mouse reporting, signals, or terminal restoration.
+  MUST implement the integration/PTY harness on steep (getsteep.dev/steep), driving the packaged chunk binary from go test.
+  MUST gate harness tests behind the `integration` build tag so default unit runs stay hermetic, exercised through the project's integration test command.
+  MUST drive harness tests with real keyboard, mouse, and resize events through the terminal and assert on rendered screen contents rather than model internals.
+  MUST create each harness test's repository fixture as a fresh disposable git repository with a deterministic dirty working tree.
+  MUST skip harness tests reporting the environment reason when the machine cannot allocate a pseudo-terminal.
   MUST use a testable UI model/update/view boundary and keep domain behavior independent of terminal rendering.
   MUST include tests for both keyboard and mouse paths for pointer-interactive behavior.
   MUST capture and compare stable semantic view output or inspect view cells/regions without relying on fragile color escape-sequence snapshots alone.
@@ -45,5 +50,5 @@ feature IncrementalTestDrivenChanges
     requirement changes provider parsing only => unit tests cover parsed values and errors; a TUI test is not required unless visible output or interaction changes.
 
   open questions
-    Select PTY library, golden/view assertion strategy, supported CI platforms, and screenshot policy.
+    Choose golden/view assertion policy, supported CI platforms, and screenshot policy.
     Define minimum supported terminal emulators and the mouse protocol behavior to test.

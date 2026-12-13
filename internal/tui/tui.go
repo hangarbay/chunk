@@ -192,6 +192,8 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice = ""
 		if m.showThemePicker {
 			switch message.String() {
+			case "q", "ctrl+c":
+				return m, tea.Quit
 			case "esc":
 				reverted := m.preview != "" && m.preview != m.theme
 				m.showThemePicker = false
@@ -225,6 +227,8 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.showPrefs {
 			switch message.String() {
+			case "q", "ctrl+c":
+				return m, tea.Quit
 			case "esc", "/":
 				m.preview = ""
 				m.showPrefs = false

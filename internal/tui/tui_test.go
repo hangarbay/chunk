@@ -23,6 +23,25 @@ func TestReviewModelQuit(t *testing.T) {
 	}
 }
 
+// Requirement: quitting stays available with q or Ctrl+C while a session
+// pane (preferences or theme picker) is open.
+func TestReviewModelQuitWhilePanesOpen(t *testing.T) {
+	model := newReviewModel([]byte("-old\n+new"), false)
+	model.showPrefs = true
+	updated, command := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	if command == nil || command() != tea.Quit() {
+		t.Fatal("q did not quit from the preferences pane")
+	}
+	model = updated.(reviewModel)
+	model.showThemePicker = true
+	model.preview = ThemeNames()[1]
+	updated, command = model.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if command == nil || command() != tea.Quit() {
+		t.Fatal("ctrl+c did not quit from the theme picker")
+	}
+	_ = updated
+}
+
 func TestReviewModelNoDiff(t *testing.T) {
 	view := newReviewModel([]byte("-old\n+new"), true).View()
 	if !strings.Contains(view, "Diff rendering disabled.") || strings.Contains(view, "-old") || strings.Contains(view, "+new") {
