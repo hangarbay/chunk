@@ -33,8 +33,17 @@ gh secret set RPM_REPO_GITHUB_TOKEN --repo hangarbay/chunk
 ## Cutting a release
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+make publish
+```
+
+`make publish` refuses a dirty working tree, tests, vets, and validates the
+`ascii/` specs, then bumps the latest `v*` tag to the next minor version
+(`v0.1.0` becomes `v0.2.0`) and pushes it. Cutting the tag by hand is
+equivalent when the next version is already decided:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The tag pipeline tests, vets, validates the `ascii/` specs, builds, publishes

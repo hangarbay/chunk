@@ -23,6 +23,7 @@ feature InstallationAndUpdates
   MUST preserve the current installation when verification or installation fails.
   SHOULD provide a check-only update operation and an explicit version selection operation.
   MUST NOT self-update when a package manager owns the installation unless that manager's supported mechanism is invoked.
+  MUST document the release trigger and provide one command that cuts the next semantic-version tag from a clean working tree, so a release needs no manual version arithmetic or tag creation.
 
   example incompatible-platform
     requested platform has no published artifact => UnsupportedPlatform; installed version remains unchanged.
