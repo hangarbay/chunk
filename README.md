@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <video src="assets/demo.mp4" alt="Crush writing a Hello World program in the left pane while chunk reviews the new file in the right pane" width="900" controls muted loop></video>
+  <a href="assets/demo.mp4"><img src="assets/demo.gif" alt="Crush writing a Hello World program in the left pane while chunk reviews the new file in the right pane" width="900"></a>
 </p>
 
 Chunk turns any Git diff into a live, line-addressable review surface in the
