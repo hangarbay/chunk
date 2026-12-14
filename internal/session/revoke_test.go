@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"chunk/internal/testkit"
+	"github.com/hangarbay/chunk/internal/testkit"
 )
 
 func TestRevokeCutsStreamAndRefusesRebind(t *testing.T) {

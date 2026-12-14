@@ -1,6 +1,8 @@
-module chunk
+module github.com/hangarbay/chunk
 
 go 1.27.3
+
+toolchain go1.27.5
 
 require (
 	bloomfx.dev/bloom v0.0.0-alpha.18

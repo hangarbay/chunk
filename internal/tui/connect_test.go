@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"chunk/internal/session"
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/session"
+	"github.com/hangarbay/chunk/internal/store"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"

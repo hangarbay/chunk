@@ -2,12 +2,12 @@ package main
 
 import (
 	"bytes"
-	"chunk/internal/bridge"
-	"chunk/internal/cli"
-	"chunk/internal/session"
-	"chunk/internal/source"
-	"chunk/internal/store"
-	"chunk/internal/tui"
+	"github.com/hangarbay/chunk/internal/bridge"
+	"github.com/hangarbay/chunk/internal/cli"
+	"github.com/hangarbay/chunk/internal/session"
+	"github.com/hangarbay/chunk/internal/source"
+	"github.com/hangarbay/chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/tui"
 	"context"
 	"encoding/json"
 	"flag"

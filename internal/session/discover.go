@@ -1,7 +1,7 @@
 package session
 
 import (
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/store"
 	"net"
 	"strings"
 	"time"

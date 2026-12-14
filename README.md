@@ -30,12 +30,40 @@ and act on reviews — reply to your notes, navigate, paint marks, and chat.
 
 ## Installation
 
+Homebrew (macOS and Linux):
+
+```bash
+brew tap hangarbay/homebrew.repo https://github.com/hangarbay/homebrew.repo.git
+brew install hangarbay/homebrew.repo/chunk
+```
+
+Yum / DNF (Fedora, RHEL, Rocky, AlmaLinux):
+
+```bash
+sudo tee /etc/yum.repos.d/hangarbay.repo <<'EOF'
+[hangarbay]
+name=HangarBay
+baseurl=https://hangarbay.github.io/rpm.repo/
+enabled=1
+gpgcheck=0
+EOF
+sudo dnf install chunk
+```
+
+Go:
+
+```bash
+go install github.com/hangarbay/chunk/cmd/chunk@latest
+```
+
+From source (Go >= 1.27.3):
+
 ```bash
 make release            # tests, then builds dist/chunk
 ```
 
-Go >= 1.27.3 required. On machines where the pinned toolchain download is
-blocked, build with `GOTOOLCHAIN=go1.27.5 make release`.
+On machines where the pinned toolchain download is blocked, build with
+`GOTOOLCHAIN=go1.27.5 make release`.
 
 ## How it works
 

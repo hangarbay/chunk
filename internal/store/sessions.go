@@ -1,7 +1,7 @@
 package store
 
 import (
-	"chunk/internal/util"
+	"github.com/hangarbay/chunk/internal/util"
 
 	"database/sql"
 	"fmt"

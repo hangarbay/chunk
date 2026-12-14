@@ -1,0 +1,67 @@
+version: 2
+
+project_name: chunk
+
+builds:
+  - id: chunk
+    main: ./cmd/chunk
+    binary: chunk
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    mod_timestamp: '{{ .CommitTimestamp }}'
+
+archives:
+  - formats: [tar.gz]
+    name_template: 'chunk-v{{ .Version }}-{{ .Os }}-{{ .Arch }}'
+    files:
+      - README.md
+      - LICENSE
+      - RELEASE.md
+      - ascii/**/*
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+      - '^ci:'
+
+brews:
+  - name: chunk
+    repository:
+      owner: hangarbay
+      name: homebrew.repo
+      token: '{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}'
+    directory: Formula
+    homepage: https://github.com/hangarbay/chunk
+    description: Terminal code review where you and your agent work the same diff
+    license: MIT
+    install: |
+      bin.install "chunk"
+    test: |
+      system "#{bin}/chunk", "--version"
+
+nfpms:
+  - id: chunk
+    package_name: chunk
+    vendor: HangarBay
+    homepage: https://github.com/hangarbay/chunk
+    maintainer: HangarBay
+    description: Terminal code review where you and your agent work the same diff
+    license: MIT
+    formats:
+      - rpm
+    bindir: /usr/bin

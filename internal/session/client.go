@@ -2,7 +2,7 @@ package session
 
 import (
 	"bytes"
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/store"
 	"context"
 	"encoding/json"
 	"fmt"

@@ -1,7 +1,7 @@
 package bridge
 
 import (
-	"chunk/internal/session"
+	"github.com/hangarbay/chunk/internal/session"
 	"context"
 	"encoding/json"
 	"fmt"

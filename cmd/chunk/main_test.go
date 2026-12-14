@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/store"
 	"os"
 	"os/exec"
 	"path/filepath"

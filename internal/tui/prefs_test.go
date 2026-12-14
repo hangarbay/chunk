@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/store"
 )
 
 func openPrefStore(t *testing.T) *store.Store {

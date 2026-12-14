@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"time"
 
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/store"
 )
 
 const (

@@ -1,9 +1,9 @@
 package bridge
 
 import (
-	"chunk/internal/session"
-	"chunk/internal/store"
-	"chunk/internal/testkit"
+	"github.com/hangarbay/chunk/internal/session"
+	"github.com/hangarbay/chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/testkit"
 	"context"
 	"net"
 	"os"

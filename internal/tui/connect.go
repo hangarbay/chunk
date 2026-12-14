@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )

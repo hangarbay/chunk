@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"chunk/internal/session"
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/session"
+	"github.com/hangarbay/chunk/internal/store"
 	"encoding/json"
 	"errors"
 	"fmt"

@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/store"
 )
 
 const notePatch = `diff --git a/a.go b/a.go

@@ -7,9 +7,9 @@
 package bridge
 
 import (
-	"chunk/internal/session"
-	"chunk/internal/source"
-	"chunk/internal/store"
+	"github.com/hangarbay/chunk/internal/session"
+	"github.com/hangarbay/chunk/internal/source"
+	"github.com/hangarbay/chunk/internal/store"
 	"context"
 	"errors"
 	"fmt"
