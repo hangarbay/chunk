@@ -72,6 +72,7 @@ func (m *reviewModel) sendToggleRequest() {
 		if bridge.ID == m.pinnedBridge {
 			m.pinnedBridge = ""
 		}
+		m.pendingBind = ""
 		// The live session severs the connection outright; the bridge notices
 		// the closed stream and clears its presence on the next heartbeat.
 		_ = m.store.ClearBridgeBinding(bridge.ID)
@@ -88,6 +89,7 @@ func (m *reviewModel) sendToggleRequest() {
 	// newest-started bridge in supersession
 	m.unblockBridgePid(bridge.PID)
 	m.pinnedBridge = bridge.ID
+	m.pendingBind = bridge.ID
 	m.pendingNotice = m.setNotice(fmt.Sprintf("Connect request sent to %s (pid %d)", bridgeLabel(bridge), bridge.PID))
 }
 
@@ -148,14 +150,26 @@ func (m *reviewModel) supersedeSameHarness() {
 // binding update through the program, which must not re-enter the loop while
 // it is still executing this update.
 func (m *reviewModel) revokeBridgePid(pid int) {
+	if pid <= 0 {
+		return
+	}
+	// A severed bridge is one the user (or supersession) chose to cut, so the
+	// automatic pairing pass must not quietly put it back.
+	if m.disconnected == nil {
+		m.disconnected = map[int]bool{}
+	}
+	m.disconnected[pid] = true
 	revoke := m.revokeBridge
-	if revoke == nil || pid <= 0 {
+	if revoke == nil {
 		return
 	}
 	go revoke(pid)
 }
 
 func (m *reviewModel) unblockBridgePid(pid int) {
+	if m.disconnected != nil {
+		delete(m.disconnected, pid)
+	}
 	if m.unblockBridge != nil {
 		m.unblockBridge(pid)
 	}

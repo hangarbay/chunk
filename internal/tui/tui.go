@@ -1,9 +1,9 @@
 package tui
 
 import (
+	"fmt"
 	"github.com/hangarbay/chunk/internal/session"
 	"github.com/hangarbay/chunk/internal/store"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +21,7 @@ type reviewModel struct {
 	selectionEnd        int
 	selectionActive     bool
 	selectedNote        string
+	threadFocused       bool
 	hoveredRow          int
 	composerActive      bool
 	threadActionsActive bool
@@ -69,8 +70,20 @@ type reviewModel struct {
 	bridges             []store.BridgeRow
 	bridgePick          int
 	pinnedBridge        string
+	pendingBind         string
 	revokeBridge        func(pid int)
 	unblockBridge       func(pid int)
+	sessionRepo         string
+	autoConnect         bool
+	autoRefresh         bool
+	disconnected        map[int]bool
+	pairTries           map[string]int
+	watchBusy           bool
+	watchToken          int
+	watchErr            string
+	liveEvery           time.Duration
+	eventLog            func(format string, args ...any)
+	epochSync           func(epoch int)
 }
 
 type reviewMark struct {
@@ -213,7 +226,7 @@ func parseHunkLineNumbers(header string) (int, int) {
 }
 
 func (m reviewModel) Init() tea.Cmd {
-	return nil
+	return m.liveTickCmd()
 }
 
 func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
@@ -228,6 +241,9 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.agentWriter = binding.Bound && binding.Writer
 		m.agentHarness = binding.Harness
 		m.agentReaders = binding.Readers
+		if m.agentBound {
+			m.pendingBind = ""
+		}
 		if !m.agentBound {
 			m.agentHarness = ""
 			m.agentReaders = 0
@@ -258,6 +274,10 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateThreadActions(key)
 	}
 	switch message := message.(type) {
+	case liveTickMsg:
+		return m, m.updateLiveTick()
+	case liveReadMsg:
+		return m, m.updateLiveRead(message)
 	case motionFrameMsg:
 		return m.updateMotion(message)
 	case tea.KeyMsg:
@@ -311,7 +331,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			case "up", "k":
 				m.preferenceSelection = max(0, m.preferenceSelection-1)
 			case "down", "j":
-				m.preferenceSelection = min(3, m.preferenceSelection+1)
+				m.preferenceSelection = min(5, m.preferenceSelection+1)
 			case "enter", " ":
 				m.togglePreference(m.preferenceSelection)
 			}
@@ -363,9 +383,10 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		case "esc", "escape":
 			m.selectionActive = false
 			m.selectedNote = ""
+			m.threadFocused = false
 			m.threadActionsActive = false
 		case "r":
-			if note := m.focusedNote(); note != nil {
+			if note := m.focusedNote(); m.threadFocused && note != nil {
 				m.replyParent = note.id
 				m.noteDraft = ""
 				m.composerActive = true
@@ -426,6 +447,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 						break
 					}
 					m.selectedNote = ""
+					m.threadFocused = false
 					m.selectionStart = row
 					m.selectionEnd = row
 					m.selectionActive = true
@@ -450,6 +472,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				} else {
 					m.selectionActive = false
 					m.selectedNote = ""
+					m.threadFocused = false
 				}
 			}
 		}
@@ -618,7 +641,10 @@ func (m *reviewModel) saveNote() {
 }
 
 func (m *reviewModel) deleteFocusedNote() {
-	note := m.selectedNoteAtScroll()
+	if !m.threadFocused {
+		return
+	}
+	note := m.focusedNote()
 	if note == nil {
 		return
 	}
@@ -636,6 +662,7 @@ func (m *reviewModel) deleteFocusedNote() {
 	m.forgetNotes(removed)
 	m.emitNote(session.EventNoteChanged, *note, "removed")
 	m.selectedNote = ""
+	m.threadFocused = false
 }
 
 func (m *reviewModel) applyNoteEdit() {
@@ -654,6 +681,7 @@ func (m *reviewModel) applyNoteEdit() {
 }
 
 func (m *reviewModel) openThreadActions() {
+	m.threadFocused = true
 	m.threadActionsActive = true
 	m.threadAction = 0
 }
@@ -662,6 +690,8 @@ func (m reviewModel) updateThreadActions(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key.String() {
 	case "esc", "q", "ctrl+c":
 		m.threadActionsActive = false
+		m.threadFocused = false
+		m.selectedNote = ""
 	case "up", "k":
 		m.threadAction = max(0, m.threadAction-1)
 	case "down", "j":
@@ -721,6 +751,8 @@ func (m *reviewModel) handleThreadActionsMouse(message tea.MouseMsg) {
 			return
 		}
 		m.threadActionsActive = false
+		m.threadFocused = false
+		m.selectedNote = ""
 	}
 }
 
@@ -769,6 +801,15 @@ func (m *reviewModel) refresh() {
 		m.notice = fmt.Sprintf("Refresh failed: %v", err)
 		return
 	}
+	// An explicit reload makes any in-flight automatic source read obsolete.
+	m.watchToken++
+	m.watchErr = ""
+	m.applyPatch(patch)
+}
+
+// applyPatch installs a freshly read changeset, dropping annotations whose
+// anchors no longer exist and bumping the epoch for subscribers.
+func (m *reviewModel) applyPatch(patch []byte) {
 	oldDigests := fileDigests(m.lines, m.files)
 	text := strings.TrimSuffix(string(patch), "\n")
 	var lines []string
@@ -800,11 +841,16 @@ func (m *reviewModel) refresh() {
 	m.hoveredRow = -1
 	if m.focusedNote() == nil {
 		m.selectedNote = ""
+		m.threadFocused = false
 	}
 	m.clampScroll()
 	m.viewTop = m.scroll
 	m.updateCurrentFile()
 	m.epoch++
+	if m.epochSync != nil {
+		// The session row and the epoch guard track reloads, not just the view.
+		m.epochSync(m.epoch)
+	}
 	m.emit(session.EventContentReloaded, "", "")
 }
 
@@ -934,6 +980,16 @@ func (m *reviewModel) togglePreference(index int) {
 			m.motion = nil
 		}
 		m.savePref(prefMotion, strconv.FormatBool(m.motionOn))
+	case 4:
+		m.autoConnect = !m.autoConnect
+		m.savePref(prefAutoConnect, strconv.FormatBool(m.autoConnect))
+	case 5:
+		m.autoRefresh = !m.autoRefresh
+		if !m.autoRefresh {
+			m.watchBusy = false
+			m.watchErr = ""
+		}
+		m.savePref(prefAutoRefresh, strconv.FormatBool(m.autoRefresh))
 	}
 }
 
@@ -1220,7 +1276,7 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 	} else if room < 64 {
 		footer = "j/k scroll · c comment · r refresh · q quit"
 	}
-	if m.selectedNote != "" && !m.composerActive {
+	if m.threadFocused && !m.composerActive {
 		if room >= 64 {
 			footer = "↑/↓ scroll · drag select · c comment · r reply · d delete · q quit"
 		} else {
@@ -1444,6 +1500,13 @@ func replyCountLabel(replies int) string {
 	return "replies"
 }
 
+func onOffLabel(on bool) string {
+	if on {
+		return "On"
+	}
+	return "Off"
+}
+
 func (m reviewModel) preferencesView() string {
 	width := min(max(m.width-8, 36), 60)
 	p := m.pal()
@@ -1457,10 +1520,9 @@ func (m reviewModel) preferencesView() string {
 	if m.noDiff {
 		diffValue = "Off"
 	}
-	motionValue := "Off"
-	if m.motionOn {
-		motionValue = "On"
-	}
+	motionValue := onOffLabel(m.motionOn)
+	pairValue := onOffLabel(m.autoConnect)
+	reloadValue := onOffLabel(m.autoRefresh)
 	themeValue := m.theme
 	if m.preview != "" {
 		themeValue = m.preview
@@ -1470,6 +1532,8 @@ func (m reviewModel) preferencesView() string {
 		fmt.Sprintf("%s Diff rendering   [%s]", preferenceMarker(m.preferenceSelection == 1), diffValue),
 		fmt.Sprintf("%s Theme              [%s]", preferenceMarker(m.preferenceSelection == 2), themeValue),
 		fmt.Sprintf("%s Motion effects   [%s]", preferenceMarker(m.preferenceSelection == 3), motionValue),
+		fmt.Sprintf("%s Auto-pair agent  [%s]", preferenceMarker(m.preferenceSelection == 4), pairValue),
+		fmt.Sprintf("%s Auto-refresh     [%s]", preferenceMarker(m.preferenceSelection == 5), reloadValue),
 	}
 	rows := make([]string, 0, len(entries)+2)
 	rows = append(rows, header)
@@ -1515,6 +1579,11 @@ func Start(patch []byte, noDiff bool, reload func() ([]byte, error), target Revi
 	model.reload = reload
 	model.reloadFor = target.ReloadFor
 	model.motionOn = true
+	// Live reviews pair and refresh on their own unless the user stored the
+	// opposite preference; attachStore applies any saved choice.
+	model.autoConnect = true
+	model.autoRefresh = true
+	model.sessionRepo = target.RepoRoot
 	var st *store.Store
 	if opened, err := store.Open("", store.Options{}); err == nil {
 		defer opened.Close()
@@ -1536,6 +1605,8 @@ func Start(patch []byte, noDiff bool, reload func() ([]byte, error), target Revi
 	}
 	if service != nil {
 		model.sessionID = service.Row().ID
+		model.eventLog = service.logf
+		model.epochSync = func(epoch int) { service.setState(store.StateActive, epoch) }
 	}
 	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if service != nil {

@@ -350,6 +350,13 @@ func TestReviewModelCommentsAndReplies(t *testing.T) {
 	model.scroll = note.start
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	model = updated.(reviewModel)
+	if model.composerActive || !strings.Contains(model.View(), "Refresh unavailable") {
+		t.Fatalf("r on a just-saved comment must refresh, not reply: %#v", model)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
 	if !model.composerActive || model.replyParent != note.id {
 		t.Fatal("reply composer did not target parent note")
 	}
@@ -599,6 +606,16 @@ func TestReviewModelFocusedCommentDeletion(t *testing.T) {
 	model = updated.(reviewModel)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	if model.composerActive || !strings.Contains(model.View(), "Refresh unavailable") {
+		t.Fatalf("r on a just-saved comment must refresh, not reply: %#v", model)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	if !model.threadActionsActive {
+		t.Fatal("enter on the selected comment must open the actions modal")
+	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	model = updated.(reviewModel)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
@@ -875,8 +892,11 @@ func TestReviewModelClickCommentOpensActionsModal(t *testing.T) {
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	model = updated.(reviewModel)
-	if model.threadActionsActive || model.selectedNote != "note-1" {
-		t.Fatal("escape must close the actions modal and keep the thread focused")
+	if model.threadActionsActive || model.threadFocused || model.selectedNote != "" {
+		t.Fatal("escape must close the actions modal and clear thread focus")
+	}
+	if !strings.Contains(model.View(), "r refresh") {
+		t.Fatalf("closing the actions modal must restore the refresh hint: %q", model.View())
 	}
 	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 5})
 	model = updated.(reviewModel)
@@ -887,7 +907,9 @@ func TestReviewModelClickCommentOpensActionsModal(t *testing.T) {
 
 func TestReviewModelThreadActionsModalEdit(t *testing.T) {
 	model := reviewedModelWithComment(t, "x")
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	model = updated.(reviewModel)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	model = updated.(reviewModel)
@@ -974,8 +996,11 @@ func TestReviewModelThreadActionsModalKeyboard(t *testing.T) {
 	if model.threadActionsActive || command != nil {
 		t.Fatal("q must close the actions modal without quitting")
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
 	model = updated.(reviewModel)
+	if !model.threadActionsActive {
+		t.Fatal("clicking the comment must reopen the actions modal after focus was cleared")
+	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
 	model = updated.(reviewModel)
 	if len(model.notes) != 0 || model.threadActionsActive {
@@ -1038,13 +1063,49 @@ func TestReviewModelFooterReplyHintsOnlyWhenFocused(t *testing.T) {
 	model = updated.(reviewModel)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 	model = updated.(reviewModel)
-	if !strings.Contains(model.View(), "r reply") {
-		t.Fatalf("focused thread must advertise reply: %q", model.View())
+	if strings.Contains(model.View(), "r reply") || strings.Contains(model.View(), "d delete") {
+		t.Fatalf("a just-saved comment must not advertise reply or delete: %q", model.View())
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(reviewModel)
+	if !strings.Contains(model.View(), "r reply") || !strings.Contains(model.View(), "d delete") {
+		t.Fatalf("focused thread must advertise reply and delete: %q", model.View())
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	model = updated.(reviewModel)
 	if !model.composerActive || model.replyParent != "note-1" {
 		t.Fatalf("r on a focused thread must reply, not refresh: %#v", model)
+	}
+}
+
+func TestReviewModelUnfocusedThreadKeepsRefreshAndDeleteSafe(t *testing.T) {
+	model := reviewedModelWithComment(t, "keep")
+	model.scroll = model.notes[0].start
+	model.reload = func() ([]byte, error) {
+		return []byte("diff --git a/file.go b/file.go\n@@ -1,5 +1,5 @@\n first\n second\n-third\n+fourth\n fifth"), nil
+	}
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	model = updated.(reviewModel)
+	if len(model.notes) != 1 {
+		t.Fatalf("d without an activated thread must not delete a comment: %#v", model.notes)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(reviewModel)
+	if model.composerActive || model.replyParent != "" {
+		t.Fatalf("r without an activated thread must refresh: %#v", model)
+	}
+	updated, _ = model.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: 20, Y: 3})
+	model = updated.(reviewModel)
+	if !model.threadFocused || !model.threadActionsActive {
+		t.Fatalf("clicking a comment must focus its thread and open the actions modal: %#v", model)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(reviewModel)
+	if model.threadFocused || model.selectedNote != "" {
+		t.Fatalf("escape must clear thread focus: %#v", model)
+	}
+	if !strings.Contains(model.View(), "r refresh") {
+		t.Fatalf("refresh hint must return after focus is cleared: %q", model.View())
 	}
 }
 

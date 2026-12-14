@@ -45,6 +45,38 @@ func TestPreferencesPersistOnToggle(t *testing.T) {
 	}
 }
 
+func TestAutoPassesDefaultOnAndPersistOff(t *testing.T) {
+	st := openPrefStore(t)
+	m := newReviewModel([]byte("diff"), false)
+	m.attachStore(st)
+	// a live review pairs and refreshes without being told to
+	m.autoConnect, m.autoRefresh = true, true
+
+	m.togglePreference(4)
+	m.togglePreference(5)
+
+	rows, err := st.FetchPreferences(store.ScopeGlobal, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.Key] = r.Value
+	}
+	if got[prefAutoConnect] != "false" || got[prefAutoRefresh] != "false" {
+		t.Fatalf("auto passes not persisted: %+v", got)
+	}
+	// the next launch restores the user's refusal
+	second := newReviewModel([]byte("diff"), false)
+	second.attachStore(st)
+	if second.autoConnect || second.autoRefresh {
+		t.Fatalf("saved refusal not restored: connect=%v refresh=%v", second.autoConnect, second.autoRefresh)
+	}
+	if second.Init() != nil {
+		t.Fatal("a model that refuses both passes must not schedule the heartbeat")
+	}
+}
+
 func TestPreferencesPersistOnThemeApply(t *testing.T) {
 	st := openPrefStore(t)
 	m := newReviewModel([]byte("diff"), false)

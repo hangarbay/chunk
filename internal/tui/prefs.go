@@ -12,6 +12,8 @@ const (
 	prefNoDiff      = "no_diff"
 	prefTheme       = "theme"
 	prefMotion      = "motion_effects"
+	prefAutoConnect = "auto_connect"
+	prefAutoRefresh = "auto_refresh"
 )
 
 func (m *reviewModel) attachStore(st *store.Store) {
@@ -40,6 +42,14 @@ func (m *reviewModel) attachStore(st *store.Store) {
 		case prefMotion:
 			if v, err := strconv.ParseBool(row.Value); err == nil {
 				m.motionOn = v
+			}
+		case prefAutoConnect:
+			if v, err := strconv.ParseBool(row.Value); err == nil {
+				m.autoConnect = v
+			}
+		case prefAutoRefresh:
+			if v, err := strconv.ParseBool(row.Value); err == nil {
+				m.autoRefresh = v
 			}
 		case prefTheme:
 			if knownTheme(row.Value) {

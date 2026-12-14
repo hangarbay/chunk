@@ -130,6 +130,7 @@ func TestNoteDeleteRemovesFromStore(t *testing.T) {
 	m.noteDraft = "reply"
 	m.saveNote()
 	m.selectedNote = parent.id
+	m.threadFocused = true
 
 	before := len(m.notes)
 	m.deleteFocusedNote()

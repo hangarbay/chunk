@@ -29,7 +29,7 @@ feature LoadReviewSources
 
   MUST support Git working-tree review, including untracked files when loaded directly by Chunk.
   MUST in the backend-first milestone support Git working-tree diffs, staged or unstaged selection, pathspec filtering, patch stdin, bounded text output, and immediate-child repository aggregation without starting a TUI.
-  MUST explicitly report as deferred in that milestone revision and stash loading, two-file comparison, watch refresh, remote/Jujutsu/Sapling providers, browser review, and directory browsing; no other source modes are implied to be implemented.
+  MUST explicitly report as deferred in that milestone revision and stash loading, two-file comparison, remote/Jujutsu/Sapling providers, browser review, and directory browsing; no other source modes are implied to be implemented.
   MUST support two-file comparison and patch text from standard input.
   MUST load Git working-tree changes, commits/revisions, stashes, and commit ranges.
   MUST discover a repository rooted at the invocation directory and show that repository's Git diff when the directory is within one repository.
@@ -59,6 +59,7 @@ feature LoadReviewSources
   MUST bound subprocess output and duration and support cancellation of active source reads.
   MUST NOT mutate the working tree when loading or refreshing a review.
   MUST support watch refresh for local review sources.
+  MUST implement local watch refresh by re-reading the source at the bounded interval runtime.sessions TuiSessionLifecycle fixes, not by filesystem event subscriptions.
   MUST coalesce filesystem event bursts, cancel obsolete reads, and prevent stale results from replacing newer review state.
   MUST preserve selection, scroll position, notes, highlights, layout, and launch preferences across successful reloads when their anchors remain compatible.
   MUST mark refresh-in-progress, stale, failed, and unavailable states distinctly.
@@ -115,5 +116,5 @@ feature LoadReviewSources
   open questions
     Define source-specific limits for binary, symlink, submodule, oversized, and inaccessible files, plus GitHub pagination/rate-limit handling.
     Define symlink, binary, huge-file, submodule, and permission-denied behavior.
-    Define watch polling/event semantics, debounce, and error recovery.
+    Define error recovery when a watch refresh fails repeatedly: whether chunk backs off, retries at a wider interval, or stops polling and asks for an explicit reload.
     Nested discovery is explicit via `--nested`, includes grandchild repositories within the six-level depth cap, and orders aggregates containing-repository first, then dependencies sorted by path.

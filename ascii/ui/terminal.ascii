@@ -72,8 +72,9 @@ feature TerminalInterface
   MUST open the add-comment composer when a pointer drag is released over a multi-line range that contains diff content.
   MUST render the comment composer as a modal centered over the live diff view with a transparent backdrop: the diff rows, the active selection highlight, the header, and the footer MUST remain visible around the modal; the backdrop MUST NOT be dimmed or replaced by a blank canvas.
   MUST mark finalized comment ranges with the same persistent range bar as the live selection, distinguished only by the finalized color and never by a state glyph such as a check mark, and MUST exclude finalized rows from any new hover, click, or drag selection; only deleting the comment clears the finalized presentation.
-  MUST show the reply and delete hints in the footer only while a comment thread is focused, and the refresh hint otherwise.
+  MUST show the reply and delete hints in the footer only while a comment thread is focused (activated by a pointer click or Enter), and the refresh hint otherwise; a just-saved comment or a thread under the scroll position does not count as focused.
   MUST reload the displayed diff from its review source when r is pressed without a focused thread, keeping view preferences; when the input came from standard input or the reload fails, MUST report the reason in the footer instead of altering the view.
+  MUST reload the displayed diff on its own when the review source content changes during a live session, on the interval and with the deferrals runtime.sessions TuiSessionLifecycle requires, and MUST show the same reload transition an explicit r reload plays.
   MUST render the comment-thread actions modal as a centered overlay over the live diff with a transparent backdrop, visibly narrower than the comment composer, listing the thread anchor, the comment body, and the Edit, Reply, and Delete actions with their keyboard hints and the focused action marked.
   MUST support clicking a comment/reply thread row to focus it and open its actions modal, clicking an action row to run it, and clicking outside the modal to dismiss it.
   MUST support clicking a comment/reply thread to focus it and clicking its reply action to compose a response.
@@ -81,6 +82,7 @@ feature TerminalInterface
   MUST show hover, pressed, selected, and focused states using theme tokens.
   MUST provide a clear keyboard/mouse interaction hint for the focused component.
   MUST open a connect-agent picker with `a` when a session store is attached, listing every live agent bridge by harness, working directory, process id, heartbeat age, and state (waiting, connected here, connected elsewhere) independent of directory.
+  MUST pair automatically, without opening the picker, with a waiting bridge whose working directory lies inside the review repository root, following the interval and refusal rules of runtime.sessions TuiSessionLifecycle, and MUST keep the picker available to override that choice.
   MUST store a bind request for the selected bridge on Enter when it is not connected here, and when it is connected here disconnect it by having the session revoke that bridge's connections directly, with no persisted disconnect request.
   MUST report an actionable notice instead of opening an empty picker when no bridge heartbeat is live, and MUST close the picker on Escape without side effects.
   MUST provide an always-visible quit action in the footer and allow quitting with q or Ctrl+C.

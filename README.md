@@ -131,7 +131,9 @@ chunk --static            # print the patch, no TUI
 In the review: scroll with arrows/j/k, click or drag to select lines, press
 `c` to comment, `r` to refresh, `/` for preferences, `q` to quit. Comments
 persist in `~/.chunk/chunk.db` keyed by repository + diff and reload on the
-next launch.
+next launch. The review also re-reads its own source while it is open, so a
+diff your agent just generated appears on its own; `r` stays available for an
+immediate reload.
 
 ## Connect an agent (MCP)
 
@@ -167,13 +169,25 @@ Flags accepted by `chunk mcp` (append them to `--args`):
 | `--store <path>` | override the session store path |
 | `--log <path>` | override the bridge log file |
 
-### Manual connect
+### Auto-pairing and manual connect
 
-If the automatic directory match doesn't pair your processes, press `a` in
-the review: the picker lists every live `chunk mcp` bridge with its author,
-working directory, pid, and heartbeat age. Selecting one sends a bind
-request that the bridge picks up within a couple of seconds and connects to
-this review regardless of directories.
+Pairing is automatic in both directions: each `chunk mcp` bridge looks for a
+live review in its Git work-tree root, and an open review scans for waiting
+bridges inside its repository every couple of seconds. While no agent is
+connected, the review binds the newest one it finds, so an agent started
+anywhere in the reviewed repository connects with no keystrokes at all.
+
+An automatic pass never overrides a decision you made in the review: a bridge
+you disconnect here is left disconnected, a bridge already bound to another
+review is not pulled away, and a bridge that never picks up its bind request
+is left alone after a few tries.
+
+If nothing pairs (the agent runs in a different directory, or two reviews
+share one repository), press `a`: the picker lists every live `chunk mcp`
+bridge with its author, working directory, pid, and heartbeat age. Selecting
+one sends a bind request that the bridge picks up within a couple of seconds
+and connects to this review regardless of directories. `Auto-pair agent` and
+`Auto-refresh` in the preferences pane (`/`) turn either pass off.
 
 ### Bridge lifecycle
 
