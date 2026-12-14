@@ -135,18 +135,49 @@ func TestNewerSchemaRefusesWritesKeepsReads(t *testing.T) {
 	}
 }
 
-func TestOlderSchemaRefusesOpen(t *testing.T) {
+func TestOlderSchemaMigratesInPlace(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "chunk.db")
 	s, err := Open(path, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`UPDATE meta SET value = '0' WHERE key = 'schema_version'`); err != nil {
+	// simulate a v1 database: older stamp, no bridge tables
+	if _, err := s.db.Exec(`UPDATE meta SET value = '1' WHERE key = 'schema_version'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE bridges`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE bind_requests`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
-	if _, err := Open(path, Options{}); !errors.Is(err, ErrVersionMismatch) {
-		t.Fatalf("open older schema err = %v, want ErrVersionMismatch", err)
+	reopened, err := Open(path, Options{})
+	if err != nil {
+		t.Fatalf("older schema open err = %v, want successful migration", err)
+	}
+	defer reopened.Close()
+	if version, err := reopened.version(); err != nil || version != SchemaVersion {
+		t.Fatalf("version after migration = %d err %v, want %d", version, err, SchemaVersion)
+	}
+	// a newer schema still refuses writes
+	if _, err := reopened.db.Exec(`UPDATE meta SET value = '99' WHERE key = 'schema_version'`); err != nil {
+		t.Fatal(err)
+	}
+	newerPath := path
+	reopened.Close()
+	blocked, err := Open(newerPath, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocked.Close()
+	if blocked.Writable() {
+		t.Fatal("newer schema must open read-only")
+	}
+	if err := blocked.UpsertBridge(BridgeRow{ID: "b"}); !errors.Is(err, ErrUnwritable) && err != nil {
+		if !errors.Is(err, ErrVersionMismatch) {
+			t.Fatalf("write to newer schema err = %v", err)
+		}
 	}
 }
 

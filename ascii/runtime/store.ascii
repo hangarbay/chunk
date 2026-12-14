@@ -7,6 +7,8 @@ type StoreError = BusyTimeout | VersionMismatch | ConstraintViolation | Unwritab
 type NoteClassification = Local | RemoteReview
 type PrefScope = Global | Repository
 type PreferenceRow = { scope: PrefScope, repo_root: ?domain.types.RepositoryRoot, key: Text, value: Text, updated_at: Text }
+type BridgeRow = { id: Text, pid: Integer, cwd: Text, author: Text, harness: Text, bound_to: Text, started_at: Text, seen_at: Text }
+type BindRequest = { bridge_id: Text, session_id: Text, created_at: Text }
 type SessionRow = { id: Text, repo_root: domain.types.RepositoryRoot, session_path: Text, pid: Integer, socket: Text, build: Text, state: Text, epoch: Integer, writer_pid: ?Integer, started_at: Text }
 type NoteRow = { id: Text, repo_root: domain.types.RepositoryRoot, diff_key: DiffKey, session_id: ?Text, author: Text, classification: NoteClassification, file_path: domain.types.FilePath, side: domain.types.Side, start_line: domain.types.LineNumber, end_line: domain.types.LineNumber, body: Text, reply_to: ?Text, created_at: Text }
 
@@ -20,11 +22,13 @@ feature SessionDatabase
     Sessions Table: one row per live or not-yet-pruned TUI session
     Notes Table: comment rows keyed by repository root and diff identity, durable beyond sessions
     Preferences Table: user-committed settings by scope and key, written on explicit save
+    Bridges Table: heartbeat presence rows for running agent bridges, offered in the TUI connect picker
+    Bind Requests Table: one pending manual connect request per bridge, consumed by that bridge
     Every chunk process opens the Store File directly
     Sessions Table and Notes Table and Preferences Table commit through the single writer
 
   relationships
-    Store File has-a 1 Sessions Table and 1 Notes Table and 1 Preferences Table and 1 Meta Table.
+    Store File has-a 1 Sessions Table and 1 Notes Table and 1 Preferences Table and 1 Bridges Table and 1 Bind Requests Table and 1 Meta Table.
     Sessions Table has-a 0..* SessionRow; the row's writer_pid mirrors the TUI's in-memory writer slot and dies with the row.
     Notes Table has-a 0..* NoteRow; a NoteRow references a repo_root and diff_key and outlives its optional SessionRow.
     Preferences Table has-a 0..* PreferenceRow; each row is unique by scope plus optional repo_root plus key.
@@ -35,6 +39,10 @@ feature SessionDatabase
   MUST apply every note batch in one transaction that commits all validated rows or changes nothing.
   MUST delete a session row when the runtime.sessions liveness probe names it dead, and MUST NOT delete its note rows.
   MUST index note lookup by repo_root plus diff_key and session lookup by repo_root and session_path.
+  MUST treat a bridge presence row as live only while its seen_at heartbeat is fresher than the reader's window, so a killed bridge needs no cleanup.
+  MUST record each bridge's bind state in its presence row: bound_to names the attached session from the moment of bind and is cleared on unbind, so a query of this table alone distinguishes started-and-waiting from connected.
+  MUST let a stored disconnect hold a bridge off re-binding that session automatically until an explicit connect request overrides it.
+  MUST upgrade an older database layout forward in place, adding tables only, and MUST preserve existing session, note, and preference rows across the upgrade.
   MUST persist an explicit settings save as one upsert per changed key into the preferences table, defaulting to Global scope and using Repository scope with a repo_root only for repository-local settings.
   MUST keep body and text columns plain text and MUST NOT interpret stored note text as instructions or control sequences.
 
@@ -67,6 +75,24 @@ feature SessionDatabase
 
   operation PruneStale(ids: List<Text>) -> ?StoreError
     MUST delete each named session row atomically.
+
+  operation UpsertBridge(row: BridgeRow) -> ?StoreError
+    MUST insert or refresh the heartbeat row keyed by bridge id.
+
+  operation FetchLiveBridges(max_age: Integer) -> List<BridgeRow>
+    MUST return only rows whose seen_at is newer than the bounded window.
+
+  operation UpsertBindRequest(request: BindRequest) -> ?StoreError
+    MUST replace any pending request for the same bridge in one statement.
+
+  operation TakeBindRequest(bridge_id: Text) -> ?BindRequest
+    MUST return the pending request and MUST delete it in the same commit, so one request wakes one bridge once.
+
+  operation PutUnbindRequest(request: BindRequest) -> ?StoreError
+    MUST replace any pending disconnect for the same bridge.
+
+  operation TakeUnbindRequest(bridge_id: Text) -> ?BindRequest
+    MUST return and delete the pending disconnect atomically.
 
   example store-schema (illustrative)
     meta
@@ -109,6 +135,25 @@ feature SessionDatabase
       key              TEXT     PK part: dotted setting name, e.g. theme
       value            TEXT     encoded scalar or table fragment
       updated_at       TEXT
+    bridges                      lifecycle presence for running agent bridges
+      id               TEXT     PK: bridge process identity
+      pid              INTEGER
+      cwd              TEXT     where the agent host launched the bridge
+      author           TEXT     agent author identity
+      harness          TEXT     agent host name (crush, claude-code) shown
+                               in the TUI footer and picker
+      bound_to         TEXT     session id once connected, empty while the
+                               bridge is started and waiting
+      started_at       TEXT
+      seen_at          TEXT     refreshed every discovery interval; a row
+                               lags behind by more than the window is dead
+    bind_requests                one pending manual connect per bridge
+      bridge_id        TEXT     PK: target bridge
+      session_id       TEXT     session to bind regardless of directory
+      created_at       TEXT
+    unbind_requests              legacy table, never written: disconnects are
+                               enforced by the live session directly, and the
+                               TUI deletes its rows at session close
     no claims table: the socket connection is the claim; binding grants an
     in-memory writer slot in the TUI and socket close releases it, so no
     dangling claim state is ever persisted
@@ -125,6 +170,6 @@ feature SessionDatabase
   open questions
     Define diff_key precisely: v1 uses the review command shape, e.g. "diff", "diff --staged", or "show HEAD~1 -- path"; decide whether content-identity keys replace it so notes follow refs that move.
     Decide whether mixed add/delete anchors must persist both side ranges to reload identically; v1 stores the new-side range when present, else the old-side range.
-    Decide the migration policy beyond refusal: whether a newer build auto-upgrades an older schema in place.
+    Migration is settled: an older schema upgrades forward in place by adding tables; only a newer schema refuses writes.
     Decide the value encoding for composite settings such as keybindings maps.
     Decide whether marks and chat messages persist as rows or stay outside the store.

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"chunk/internal/session"
 	"chunk/internal/store"
 	"fmt"
 	"strconv"
@@ -51,6 +52,35 @@ type reviewModel struct {
 	storeRepo           string
 	storeDiff           string
 	plainCache          *string
+	author              string
+	epoch               int
+	marks               []reviewMark
+	eventSink           func(event session.Event)
+	reloadFor           func(command session.ReloadCommand) (func() ([]byte, error), error)
+	agentBound          bool
+	agentWriter         bool
+	agentHarness        string
+	agentReaders        int
+	noticeToken         int
+	noticeLink          bool
+	pendingNotice       tea.Cmd
+	sessionID           string
+	connectAgent        bool
+	bridges             []store.BridgeRow
+	bridgePick          int
+	pinnedBridge        string
+	revokeBridge        func(pid int)
+	unblockBridge       func(pid int)
+}
+
+type reviewMark struct {
+	id    string
+	file  string
+	side  string
+	line  int
+	start int
+	end   int
+	tone  string
 }
 
 type reviewNote struct {
@@ -63,6 +93,7 @@ type reviewNote struct {
 	newStart  int
 	newEnd    int
 	body      string
+	author    string
 	replyTo   string
 	createdAt string
 }
@@ -186,6 +217,40 @@ func (m reviewModel) Init() tea.Cmd {
 }
 
 func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	if control, ok := message.(controlMsg); ok {
+		data, err := control.apply(&m)
+		control.reply <- controlResult{data: data, err: err}
+		return m, nil
+	}
+	if binding, ok := message.(agentBindingMsg); ok {
+		wasBound := m.agentBound
+		m.agentBound = binding.Bound
+		m.agentWriter = binding.Bound && binding.Writer
+		m.agentHarness = binding.Harness
+		m.agentReaders = binding.Readers
+		if !m.agentBound {
+			m.agentHarness = ""
+			m.agentReaders = 0
+		} else if m.noticeIsLinkPending() {
+			// the live chip replaces the pending-request notice
+			m.notice = ""
+		}
+		if m.agentBound {
+			// one live connection per harness: the newest bridge wins
+			m.supersedeSameHarness()
+		}
+		if !wasBound && m.agentBound {
+			m.startMotion(motionTriggerAgentConnected)
+			return m, m.motionTickCmd()
+		}
+		return m, nil
+	}
+	if expire, ok := message.(noticeExpireMsg); ok {
+		if expire.token == m.noticeToken {
+			m.notice = ""
+		}
+		return m, nil
+	}
 	if key, ok := message.(tea.KeyMsg); ok && m.composerActive {
 		return m.updateComposer(key)
 	}
@@ -196,6 +261,9 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case motionFrameMsg:
 		return m.updateMotion(message)
 	case tea.KeyMsg:
+		if m.connectAgent {
+			return m, m.updateConnectAgent(message)
+		}
 		m.notice = ""
 		if m.showThemePicker {
 			switch message.String() {
@@ -254,6 +322,8 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "/":
 			m.showPrefs = true
+		case "a":
+			m.openConnectAgent()
 		case "l":
 			m.lineNumber = !m.lineNumber
 			m.savePref(prefLineNumbers, strconv.FormatBool(m.lineNumber))
@@ -521,9 +591,10 @@ func (m *reviewModel) saveNote() {
 	if m.replyParent != "" {
 		for _, parent := range m.notes {
 			if parent.id == m.replyParent {
-				note := reviewNote{id: nextNoteID(m.notes), filePath: parent.filePath, start: parent.start, end: parent.end, oldStart: parent.oldStart, oldEnd: parent.oldEnd, newStart: parent.newStart, newEnd: parent.newEnd, body: strings.TrimSpace(m.noteDraft), replyTo: parent.id, createdAt: nowStamp()}
+				note := reviewNote{id: nextNoteID(m.notes), filePath: parent.filePath, start: parent.start, end: parent.end, oldStart: parent.oldStart, oldEnd: parent.oldEnd, newStart: parent.newStart, newEnd: parent.newEnd, body: strings.TrimSpace(m.noteDraft), author: m.author, replyTo: parent.id, createdAt: nowStamp()}
 				m.notes = append(m.notes, note)
 				m.persistNotes(note)
+				m.emitNote(session.EventNoteChanged, note, "added")
 				m.selectionActive = false
 				m.selectedNote = parent.id
 				return
@@ -538,9 +609,10 @@ func (m *reviewModel) saveNote() {
 	file := m.files[fileIndexAtLine(m.files, start)]
 	oldStart, oldEnd, newStart, newEnd := selectionLineRanges(m.lineNumbers, start, end)
 	id := nextNoteID(m.notes)
-	note := reviewNote{id: id, filePath: file.path, start: start, end: end, oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd, body: strings.TrimSpace(m.noteDraft), createdAt: nowStamp()}
+	note := reviewNote{id: id, filePath: file.path, start: start, end: end, oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd, body: strings.TrimSpace(m.noteDraft), author: m.author, createdAt: nowStamp()}
 	m.notes = append(m.notes, note)
 	m.persistNotes(note)
+	m.emitNote(session.EventNoteChanged, note, "added")
 	m.selectionActive = false
 	m.selectedNote = id
 }
@@ -562,6 +634,7 @@ func (m *reviewModel) deleteFocusedNote() {
 	}
 	m.notes = kept
 	m.forgetNotes(removed)
+	m.emitNote(session.EventNoteChanged, *note, "removed")
 	m.selectedNote = ""
 }
 
@@ -574,6 +647,7 @@ func (m *reviewModel) applyNoteEdit() {
 		if m.notes[index].id == m.editingNoteID {
 			m.notes[index].body = body
 			m.persistNotes(m.notes[index])
+			m.emitNote(session.EventNoteChanged, m.notes[index], "edited")
 			return
 		}
 	}
@@ -695,6 +769,7 @@ func (m *reviewModel) refresh() {
 		m.notice = fmt.Sprintf("Refresh failed: %v", err)
 		return
 	}
+	oldDigests := fileDigests(m.lines, m.files)
 	text := strings.TrimSuffix(string(patch), "\n")
 	var lines []string
 	if text != "" {
@@ -706,6 +781,7 @@ func (m *reviewModel) refresh() {
 	m.lineNumbers = parseLineNumbers(lines)
 	dropped := m.notes
 	m.notes = compatibleNotes(m.files, lines, m.notes)
+	m.dropStaleMarks(oldDigests)
 	var removed []string
 	for _, old := range dropped {
 		survives := false
@@ -728,6 +804,8 @@ func (m *reviewModel) refresh() {
 	m.clampScroll()
 	m.viewTop = m.scroll
 	m.updateCurrentFile()
+	m.epoch++
+	m.emit(session.EventContentReloaded, "", "")
 }
 
 func compatibleNotes(files []reviewFile, lines []string, notes []reviewNote) []reviewNote {
@@ -887,20 +965,10 @@ func (m reviewModel) pageSize() int {
 		return len(m.lines)
 	}
 	pageSize := m.height - 2
-	if m.bannerShown() {
-		pageSize--
-	}
 	if pageSize < 1 {
 		return 1
 	}
 	return pageSize
-}
-
-// bannerShown reports whether the chunk status banner claims the last
-// terminal row: pending notes always deserve a visible count, and the
-// strip's tail states what quitting actually does with them.
-func (m reviewModel) bannerShown() bool {
-	return len(m.notes) > 0
 }
 
 func (m reviewModel) maxScroll() int {
@@ -955,6 +1023,9 @@ func (m reviewModel) composeView() string {
 	base := m.reviewView()
 	if m.composerActive {
 		return m.overlayModal(base, m.commentComposerView())
+	}
+	if m.connectAgent {
+		return m.overlayModal(base, m.connectAgentsView())
 	}
 	if m.threadActionsActive {
 		return m.overlayModal(base, m.threadActionsView())
@@ -1025,9 +1096,6 @@ func (m reviewModel) overlayModal(base, modal string) string {
 	}
 	top := 1
 	band := len(rows) - 2
-	if m.bannerShown() {
-		band--
-	}
 	if band > len(modalRows) {
 		top += (band - len(modalRows)) / 2
 	}
@@ -1127,14 +1195,33 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 		output.WriteByte('\n')
 		contentLines = append(contentLines, "")
 	}
+	harness := m.agentHarness
+	if harness == "" {
+		harness = "agent"
+	}
+	suffix := ""
+	if count := m.agentBoundCount(); count > 1 {
+		suffix = p.footer.Copy().Faint(true).Render(fmt.Sprintf(" ×%d", count))
+	}
+	chips := p.brand.Render(" chunk")
+	if m.agentBound {
+		arrow := p.footer.Render(" → ")
+		if m.agentWriter {
+			chips += arrow + p.pill.Render(harness) + suffix
+		} else {
+			chips += p.footer.Copy().Faint(true).Render(" ⇀ ") + p.footer.Copy().Faint(true).Render(harness) + suffix
+		}
+	}
+	chips += p.footer.Render("  ")
+	room := max(width-lipgloss.Width(chips), 0)
 	footer := "↑/↓ scroll · click/drag select · c comment · r refresh · q quit"
-	if width >= 92 {
-		footer = "↑/↓ scroll  ·  click row to select  ·  drag range  ·  c comment  ·  r refresh  ·  q quit"
-	} else if width < 64 {
+	if room >= 92 {
+		footer = "↑/↓ scroll  ·  drag range  ·  c comment  ·  r refresh  ·  a agent  ·  q quit"
+	} else if room < 64 {
 		footer = "j/k scroll · c comment · r refresh · q quit"
 	}
 	if m.selectedNote != "" && !m.composerActive {
-		if width >= 64 {
+		if room >= 64 {
 			footer = "↑/↓ scroll · drag select · c comment · r reply · d delete · q quit"
 		} else {
 			footer = "c comment · r reply · d delete · q quit"
@@ -1143,33 +1230,8 @@ func (m reviewModel) diffView(width, scrollbarWidth int, wide bool) string {
 	if m.notice != "" {
 		footer = m.notice
 	}
-	output.WriteString(p.footer.Width(width).MaxWidth(width).MaxHeight(1).Render(footer))
-	if m.bannerShown() {
-		output.WriteByte('\n')
-		output.WriteString(m.bannerRow(width))
-	}
+	output.WriteString(chips + p.footer.Width(room).MaxWidth(room).MaxHeight(1).Render(footer))
 	return output.String()
-}
-
-// bannerRow is the fixed strip on the last terminal row shown while review
-// notes are pending, in debt to crush's mode banner: a warning-colored
-// full-width bar naming the brand, the pending count, and the lost-on-quit
-// consequence.
-func (m reviewModel) bannerRow(width int) string {
-	p := m.pal()
-	label := "notes pending"
-	if len(m.notes) == 1 {
-		label = "note pending"
-	}
-	suffix := "quitting discards them"
-	if m.store != nil {
-		suffix = "saved to chunk.db"
-	}
-	text := fmt.Sprintf(" chunk · %d %s · %s", len(m.notes), label, suffix)
-	if width < lipgloss.Width(text)+1 && width > 0 {
-		text = fmt.Sprintf(" chunk · %d %s", len(m.notes), label)
-	}
-	return p.removed.Width(width).MaxWidth(width).MaxHeight(1).Render(text)
 }
 
 func (m reviewModel) renderedFilenameRow(fileStart int, filename string, width int) string {
@@ -1283,14 +1345,14 @@ func (m reviewModel) renderDiffLine(index int, line string, style lipgloss.Style
 		style = style.Background(p.hover)
 	}
 	if !m.lineNumber {
-		return style.SetString(marker + line)
+		return style.SetString(m.paintMarkedLine(index, marker+line, line, false))
 	}
-	numbers := m.lineNumbers[index]
-	number := numbers.new
+	number := m.lineNumbers[index].new
 	if number == 0 {
-		number = numbers.old
+		number = m.lineNumbers[index].old
 	}
-	return style.SetString(fmt.Sprintf("%s%4s %s", marker, numberOrBlank(number), line[1:]))
+	base := fmt.Sprintf("%s%4s %s", marker, numberOrBlank(number), line[1:])
+	return style.SetString(m.paintMarkedLine(index, base, line, true))
 }
 
 // rowMark describes how a diff row is marked: the live selection and a
@@ -1451,13 +1513,37 @@ func (m reviewModel) scrollbar(position, maximum, height int) string {
 func Start(patch []byte, noDiff bool, reload func() ([]byte, error), target ReviewTarget) error {
 	model := newReviewModel(patch, noDiff)
 	model.reload = reload
+	model.reloadFor = target.ReloadFor
 	model.motionOn = true
-	if st, err := store.Open("", store.Options{}); err == nil {
-		defer st.Close()
+	var st *store.Store
+	if opened, err := store.Open("", store.Options{}); err == nil {
+		defer opened.Close()
+		st = opened
 		model.attachStore(st)
 		model.attachNotes(st, target.RepoRoot, target.DiffKey)
 	}
+	var service *sessionService
+	var srv *session.Server
+	if st != nil && target.RepoRoot != "" {
+		service, srv = startSessionControl(st, target)
+		if srv != nil {
+			model.eventSink = func(event session.Event) { srv.Publish(event) }
+			model.revokeBridge = srv.Revoke
+			model.unblockBridge = srv.Unblock
+		} else {
+			service = nil
+		}
+	}
+	if service != nil {
+		model.sessionID = service.Row().ID
+	}
 	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	if service != nil {
+		service.sender.Store(program)
+		go srv.Serve()
+		service.setState(store.StateActive, 0)
+		defer service.shutdown(srv)
+	}
 	_, err := program.Run()
 	return err
 }

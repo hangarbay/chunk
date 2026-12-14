@@ -13,8 +13,11 @@ import (
 
 // Invocation is the parsed form of a chunk command line.
 type Invocation struct {
-	// Command is "", "diff", or "show".
+	// Command is "", "diff", "show", "mcp", or "session".
 	Command string
+	// Rest holds unhandled arguments for subcommands that parse their own
+	// flags (mcp, session).
+	Rest []string
 	// HelpCommand is non-empty when a subcommand's own help was requested.
 	HelpCommand string
 	ShowVersion bool
@@ -35,6 +38,12 @@ type Invocation struct {
 // Parse routes args to the matching subcommand parser or the root flag set
 // and rejects invalid combinations. Flag usage errors are written to stderr.
 func Parse(args []string, stderr io.Writer) (Invocation, error) {
+	if len(args) > 0 && args[0] == "mcp" {
+		return Invocation{Command: "mcp", Rest: args[1:]}, nil
+	}
+	if len(args) > 0 && args[0] == "session" {
+		return Invocation{Command: "session", Rest: args[1:]}, nil
+	}
 	if len(args) > 0 && (args[0] == "diff" || args[0] == "show") {
 		return parseReview(args[0], args[1:])
 	}
@@ -125,11 +134,14 @@ func parseReview(command string, args []string) (Invocation, error) {
 
 // Usage returns the root help text.
 func Usage() string {
-	return "Usage: chunk [diff|show] [revision...] [-- <pathspec...>] [--staged] [--nested] [--static] [--no-diff]\n       chunk [--static] [--no-diff] [--staged|--unstaged] [--nested] [--paths path,...] [--patch]\ndiff reviews working-tree, staged, or revision changes; show reviews a commit (HEAD by default). Without arguments, open the colored TUI. --nested aggregates repositories nested inside the loaded ones; --static prints the patch; --patch reads a unified patch from stdin."
+	return "Usage: chunk [diff|show] [revision...] [-- <pathspec...>] [--staged] [--nested] [--static] [--no-diff]\n       chunk [--static] [--no-diff] [--staged|--unstaged] [--nested] [--paths path,...] [--patch]\n       chunk mcp [--session id] [--repo path] [--author name] [--store path] [--log path]\ndiff reviews working-tree, staged, or revision changes; show reviews a commit (HEAD by default). Without arguments, open the colored TUI. --nested aggregates repositories nested inside the loaded ones; --static prints the patch; --patch reads a unified patch from stdin. mcp serves the review to an agent chat as an MCP stdio bridge."
 }
 
 // SubcommandUsage returns the help text for the diff or show subcommand.
 func SubcommandUsage(command string) string {
+	if command == "mcp" {
+		return "Usage: chunk mcp [--session <id>] [--repo <path>] [--author <name>] [--store <path>] [--log <path>]\nBridge one agent chat to the live chunk review session over MCP stdio. Sessions are discovered from the session store by exact git work-tree root of the working directory (or --repo); --session pins one id. stdout carries protocol traffic only.\n"
+	}
 	if command == "show" {
 		return "Usage: chunk show [target] [-- <pathspec...>] [--static] [--no-diff]\nReview the last commit or a given target.\n"
 	}

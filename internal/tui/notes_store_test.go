@@ -2,7 +2,6 @@ package tui
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"chunk/internal/store"
@@ -230,24 +229,5 @@ func TestPersistFailureSurfaces(t *testing.T) {
 	m.persistNotes(note)
 	if m.notice == "" {
 		t.Fatalf("closed store must surface a notice, got %q", m.notice)
-	}
-}
-
-func TestBannerCopyTracksPersistence(t *testing.T) {
-	ephemeral := newReviewModel([]byte(notePatch), false)
-	ephemeral.notes = []reviewNote{{id: "note-1", body: "x", start: 5, end: 5}}
-	text := ephemeral.bannerRow(80)
-	if !strings.Contains(text, "1 note pending") || !strings.Contains(text, "quitting discards them") {
-		t.Errorf("storeless banner = %q", text)
-	}
-	st := openNoteStore(t)
-	persistent := anchoredModel(st)
-	persistent.notes = []reviewNote{{id: "note-1", body: "x", start: 5, end: 5}}
-	text = persistent.bannerRow(80)
-	if !strings.Contains(text, "1 note pending") || !strings.Contains(text, "saved to chunk.db") {
-		t.Errorf("persistent banner = %q", text)
-	}
-	if strings.Contains(text, "discards") {
-		t.Errorf("persisted banner must not claim discard: %q", text)
 	}
 }

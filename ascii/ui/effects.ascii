@@ -7,6 +7,7 @@ use configuration.preferences
 enum MotionTrigger
   ReloadApplied
   ThemeChanged
+  AgentConnected
 
 feature MotionEffectsTransitions
   input: MotionTrigger events, the rendered terminal view, terminal dimensions, and the motion preference
@@ -32,8 +33,10 @@ feature MotionEffectsTransitions
   MUST NOT schedule any frame tick while no transition is active.
   MUST play a CRT power-on reveal (fx.Unfold) across the whole frame when a user-requested reload successfully replaces the diff content while the motion preference is on.
   MUST wash the new theme over the previously displayed frame behind a wave front (fx.Wave) sweeping from the top-left corner, its crest glowing, when a theme change swaps the live palette while the motion preference is on.
+  MUST burst particles (fx.Burst) upward from the footer chip cell once when an agent bridge connects to the session, finishing within 1000 milliseconds and leaving the connected footer plainly rendered.
   MUST keep unswept cells showing the previous frame during a theme wave, and MUST render the new theme plainly when no previous frame is recorded or its dimensions differ.
   MUST NOT animate first display of the diff, comment saves, deletions, other note mutations, or advisory notices; those render plainly.
+  MUST NOT re-ripple while a bridge stays connected: only the transition from disconnected to connected triggers it.
   MUST keep a transition from starting or continuing while the motion preference is off.
   MUST not paint when the terminal reports fewer than 2 columns or 2 rows.
   MUST keep comments, notes, selections, scroll position, and review state unaltered by painting; the painter MUST NOT mutate review state.
@@ -47,6 +50,9 @@ feature MotionEffectsTransitions
 
   example reload-unfold
     user presses r and the reload succeeds => the new diff appears with the CRT power-on reveal while the header and footer stay anchored.
+
+  example agent-connected-ripple
+    a waiting session gains its first agent bridge => rings spread from the spot where `chunk | crush` appears and the footer settles plainly; a second bridge joining the already-connected session does not ripple again.
 
   example theme-change-wave
     user previews the next catalog theme with the down arrow in the theme picker => a glowing wave front sweeps from the top-left, the old theme visible ahead of it and the new theme behind, and repeating the step replaces the still-running wave.

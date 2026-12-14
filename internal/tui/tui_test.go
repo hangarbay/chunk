@@ -128,6 +128,69 @@ func TestReviewModelFooterRemainsAtViewportBottom(t *testing.T) {
 	}
 }
 
+func TestReviewModelFooterBrandingChip(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+	model := newReviewModel([]byte("one\ntwo\nthree"), false)
+	model.width = 90
+	model.height = 8
+	row := ansi.Strip(lastViewRow(t, model))
+	if !strings.Contains(row, "chunk") {
+		t.Fatalf("footer missing branding chip: %q", row)
+	}
+	if strings.Contains(row, "agent") {
+		t.Fatalf("footer shows agent chip with no bridge bound: %q", ansi.Strip(row))
+	}
+	model.notice = "reload failed: not a git repository"
+	row = ansi.Strip(lastViewRow(t, model))
+	if !strings.Contains(row, " chunk ") || !strings.Contains(row, "reload failed") {
+		t.Fatalf("notice state dropped the branding chip: %q", row)
+	}
+}
+
+func TestReviewModelFooterAgentConnectionChip(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+	model := newReviewModel([]byte("one\ntwo\nthree"), false)
+	model.width = 90
+	model.height = 8
+	model.agentBound = true
+	model.agentWriter = true
+	model.agentHarness = "crush"
+	row := ansi.Strip(lastViewRow(t, model))
+	if !strings.Contains(row, "chunk → crush") {
+		t.Fatalf("footer missing harness chip: %q", row)
+	}
+	model.agentWriter = false
+	row = ansi.Strip(lastViewRow(t, model))
+	if !strings.Contains(row, "chunk ⇀ crush") {
+		t.Fatalf("footer missing faint harness chip: %q", row)
+	}
+	model.agentBound = false
+	row = lastViewRow(t, model)
+	if strings.Contains(row, "agent") {
+		t.Fatalf("agent chip survives unbind: %q", ansi.Strip(row))
+	}
+}
+
+func TestReviewModelFooterChipsSurviveNarrowWidth(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(true)
+	model := newReviewModel([]byte("one\ntwo\nthree"), false)
+	model.width = 40
+	model.height = 8
+	model.agentBound = true
+	model.agentWriter = true
+	row := lastViewRow(t, model)
+	stripped := ansi.Strip(row)
+	if !strings.Contains(stripped, "chunk") || !strings.Contains(stripped, "→") {
+		t.Fatalf("chips dropped before hints at narrow width: %q", stripped)
+	}
+	if ansi.StringWidth(row) > model.width {
+		t.Fatalf("footer exceeds terminal width: %d", ansi.StringWidth(row))
+	}
+}
+
 func TestReviewModelScrollsDiff(t *testing.T) {
 	model := newReviewModel([]byte("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight"), false)
 	model.width = 32
@@ -1027,4 +1090,10 @@ func TestReviewModelRefreshNotices(t *testing.T) {
 	if strings.Contains(model.View(), "Refresh failed") {
 		t.Fatal("refresh notice must clear on the next key")
 	}
+}
+
+func lastViewRow(t *testing.T, m reviewModel) string {
+	t.Helper()
+	rows := strings.Split(strings.TrimRight(m.View(), "\n"), "\n")
+	return rows[len(rows)-1]
 }

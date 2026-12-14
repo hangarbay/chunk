@@ -39,8 +39,11 @@ feature TerminalInterface
   MUST render the preferences modal as a transparent-backdrop overlay on the live diff view, keeping diff rows visible around it exactly as the comment composer does.
   MUST disable interactive diff rendering when the `--no-diff` option is selected while keeping the terminal interface and quit control active.
   MUST present a fixed one-row header and fixed one-row contextual footer around the scrolling diff viewport; both MUST remain anchored during scrolling and resize.
-  MUST render a full-width bottom status banner, styled as a warning strip carrying the product name and the pending note count, whenever review notes are pending; when the session persists notes to the runtime.store the strip MUST NOT claim that quitting discards them, and when no store is attached the strip MUST state the actual volatile fate.
-  MUST reserve the last terminal row for the banner while it is shown, shrinking the diff viewport by exactly one row, and MUST render no banner row when no notes are pending.
+  MUST present the branding chip carrying the product name in the footer's leading cells in every footer state, including notice and thread-focused states, and MUST NOT truncate or drop it at any terminal width.
+  MUST render the connected harness name immediately after the branding chip as `chunk → <harness>`, with a faint `chunk ⇀ <harness>` variant while one or more agent bridges hold connections on the session socket, styled active while the bound bridge holds the in-memory writer slot and muted while bridges are bound without a writer, and MUST show only the brand with no arrow when no bridge is connected.
+  MUST name the writer's harness while a writer is bound, else the harness of any remaining connected bridge, and MUST append a count when more than one bridge is connected; because runtime.sessions keeps at most one live connection per harness, a count above one names distinct harnesses only.
+  MUST expire footer notices after a bounded time even without further input, and MUST replace a pending connect or disconnect notice the moment its resulting bind or release arrives, because the live chip then carries the state.
+  MUST shorten or drop interaction hint segments before the branding or connection chips when the terminal narrows.
   MUST fit each logical content row (diff line, file label, saved note, or reply) on exactly one viewport line, truncating overflowing text to the available width while keeping the row's background fill; the rendered view MUST NOT emit more physical lines than the terminal height.
   MUST update the pinned header to identify the file at the top of the visible diff viewport and show its addition/deletion counts.
   MUST use restrained semantic color, readable whitespace, aligned columns, and concise labels; it MUST NOT render placeholder source-code content when no diff is loaded.
@@ -77,6 +80,9 @@ feature TerminalInterface
   MUST support scrollbar thumb dragging when scrollbars are visible.
   MUST show hover, pressed, selected, and focused states using theme tokens.
   MUST provide a clear keyboard/mouse interaction hint for the focused component.
+  MUST open a connect-agent picker with `a` when a session store is attached, listing every live agent bridge by harness, working directory, process id, heartbeat age, and state (waiting, connected here, connected elsewhere) independent of directory.
+  MUST store a bind request for the selected bridge on Enter when it is not connected here, and when it is connected here disconnect it by having the session revoke that bridge's connections directly, with no persisted disconnect request.
+  MUST report an actionable notice instead of opening an empty picker when no bridge heartbeat is live, and MUST close the picker on Escape without side effects.
   MUST provide an always-visible quit action in the footer and allow quitting with q or Ctrl+C.
   MUST not terminate on the first Ctrl+C; it MUST show a quit prompt and terminate on a second Ctrl+C within the prompt window.
   MUST allow Escape or any non-quit action at the prompt to return to the active review without losing state.
@@ -91,6 +97,25 @@ feature TerminalInterface
 
   operation Render(state: review.session.ReviewState, width: Integer, height: Integer) -> TerminalView
     MUST return a view without mutating review state.
+
+  example footer-chips (illustrative)
+    no agent bridge bound (brand only, no arrow):
+    +----------------------------------------------------------------------------+
+    | chunk    ↑/↓ scroll · click/drag select · c comment · r refresh · q quit    |
+    +----------------------------------------------------------------------------+
+    a bridge holds the writer slot (active harness name):
+    +----------------------------------------------------------------------------+
+    | chunk → crush   ↑/↓ scroll · c comment · r refresh · q quit                 |
+    +----------------------------------------------------------------------------+
+    bridges bound but none holds the writer slot, e.g. after the writer died:
+    +----------------------------------------------------------------------------+
+    | chunk ⇀ crush   ↑/↓ scroll · c comment · r refresh · q quit   (faint)       |
+    +----------------------------------------------------------------------------+
+      chunk = branding chip, always the footer's leading cells, accent-styled.
+      `chunk → crush` names the connected agent harness: solid arrow while a
+      bridge holds the writer slot, faint arrow while bridges exist without
+      one, and `×N` appended when several share the session.
+      Both survive every hint degradation.
 
   example review-workbench (illustrative)
     +--------------------------------------------------------------------------------+
@@ -108,7 +133,7 @@ feature TerminalInterface
     │                          │ │ 2 comments  ·  1 reply                       │
     │                          │ ╰──────────────────────────────────────────────╯
     ╰──────────────────────────╯
-    | REVIEW  2 notes  1/3 files    SPLIT  UTF-8  q quit  Ctrl+C quit  ? help      |
+    | chunk   2 notes  1/3 files    SPLIT  UTF-8  q quit  Ctrl+C quit  ? help     |
     +--------------------------------------------------------------------------------+
     Focus is shown on the file row and diff pane through the active theme's focus token.
 
@@ -248,4 +273,3 @@ feature TerminalInterface
     Define theme token names, built-in palette set, customization format, wrapping, search, copy behavior, and default shortcuts.
     Define fallback behavior when terminal mouse reporting is unavailable; keyboard operation remains mandatory.
     Decide whether mouse wheel events over a pane change focus or scroll it without changing focus.
-    Select banner copy that connotes saved-but-unaddressed notes now that the note store persists them.

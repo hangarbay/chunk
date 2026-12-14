@@ -133,6 +133,23 @@ func (s *Store) DeleteSession(id string) error {
 	return s.write(`DELETE FROM sessions WHERE id = ?`, id)
 }
 
+// SetSessionWriter mirrors the writer-slot holder onto the row; pid zero
+// clears the mirror. The value is display-only and dies with the row.
+func (s *Store) SetSessionWriter(id string, pid int) error {
+	if id == "" {
+		return fmt.Errorf("%w: empty session id", ErrConstraintViolation)
+	}
+	return s.write(`UPDATE sessions SET writer_pid = ? WHERE id = ?`, util.NullInt(pid), id)
+}
+
+// SetSessionState moves the row through the lifecycle and tracks the epoch.
+func (s *Store) SetSessionState(id, state string, epoch int) error {
+	if id == "" {
+		return fmt.Errorf("%w: empty session id", ErrConstraintViolation)
+	}
+	return s.write(`UPDATE sessions SET state = ?, epoch = ? WHERE id = ?`, state, epoch, id)
+}
+
 // PruneStale deletes each named session row atomically.
 func (s *Store) PruneStale(ids []string) error {
 	if len(ids) == 0 {

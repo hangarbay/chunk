@@ -227,3 +227,46 @@ func TestPaintMotionIdentity(t *testing.T) {
 		t.Fatal("no transition must return the frame unchanged")
 	}
 }
+
+// Requirement: the first agent bridge connection bursts from the footer
+// chip; staying connected never re-bursts.
+func TestMotionAgentConnectBurst(t *testing.T) {
+	model := liveMotionModel(t)
+	updated, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	model = updated.(reviewModel)
+
+	updated, cmd := model.Update(agentBindingMsg{Bound: true, Writer: true, Harness: "crush"})
+	model = updated.(reviewModel)
+	if model.motion == nil {
+		t.Fatal("connect did not start a transition")
+	}
+	if cmd == nil {
+		t.Fatal("no frame tick scheduled")
+	}
+	rowsBefore := len(strings.Split(model.View(), "\n"))
+	if rows := len(strings.Split(model.View(), "\n")); rows != rowsBefore {
+		t.Fatalf("burst changed line count: %d vs %d", rows, rowsBefore)
+	}
+	// after the deadline the run completes and the footer is plain
+	updated, cmd = model.Update(motionFrameMsg{at: time.Now().Add(motionBurstDuration + time.Second)})
+	model = updated.(reviewModel)
+	if model.motion != nil || cmd != nil {
+		t.Fatal("burst did not finish")
+	}
+
+	// a second bridge on the already-connected session must not re-burst
+	updated, _ = model.Update(agentBindingMsg{Bound: true, Writer: true, Harness: "crush", Readers: 1})
+	model = updated.(reviewModel)
+	if model.motion != nil {
+		t.Fatal("repeat bind re-burstd")
+	}
+}
+
+func TestMotionBurstInactiveWhenMotionOff(t *testing.T) {
+	model := newReviewModel([]byte(motionPatch), false) // motionOn false
+	updated, _ := model.Update(agentBindingMsg{Bound: true, Writer: true})
+	model = updated.(reviewModel)
+	if model.motion != nil {
+		t.Fatal("burst started with motion off")
+	}
+}

@@ -14,8 +14,8 @@ type NoteHandle = { file: domain.types.FilePath, side: domain.types.Side, start:
 type MarkRange = { file: domain.types.FilePath, side: domain.types.Side, line: domain.types.LineNumber, start: Integer, end: Integer, tone: Text }
 type NavigateTarget = { file: ?domain.types.FilePath, hunk: ?Integer, old_line: ?domain.types.LineNumber, new_line: ?domain.types.LineNumber, note: ?Text, relative: ?Text }
 type ReloadCommand = { verb: Text, ref: ?Text, pathspec: ?Text, source: ?Text }
-type EventKind = FocusChanged | NoteChanged | MarkChanged | ContentReloaded | SessionOpened | SessionClosed
-type OperationError = UnknownSession | AmbiguousSession | StaleEpoch | BuildMismatch | ClaimHeld | InvalidAnchor | NotFound | NotReloadable
+type EventKind = FocusChanged | NoteChanged | MarkChanged | ContentReloaded | SessionOpened | SessionClosed | WriterReleased
+type OperationError = UnknownSession | AmbiguousSession | StaleEpoch | BuildMismatch | ClaimHeld | SessionHeld | InvalidAnchor | NotFound | NotReloadable
 type OperationResult = { ok: Flag, session: ?SessionId, epoch: ?Epoch, data: ?Text, error: ?OperationError }
 
 feature TuiSessionLifecycle
@@ -44,14 +44,20 @@ feature TuiSessionLifecycle
   MUST place session socket files under ~/.chunk/run so paths stay within unix socket length limits and MUST keep the socket the only frame transport.
   MUST open by inserting the session row with repository root, session path, process id, socket path, build identifier, and start time, in state Opening, in one committed transaction before the socket accepts any frame.
   MUST listen on one per-session unix socket with mode 0600 and MUST NOT run a central daemon process.
+  MUST serve session control as HTTP over the Session Socket and MUST NOT open any network listener.
   MUST surface store BusyTimeout as a structured retryable operation error and store VersionMismatch as a terminal operation error naming the required build.
   MUST move the row to Active once the changeset is loaded and MUST increment the state epoch on every reload or content change.
   MUST exchange build identifiers with every inbound connection and MUST reject frames that mutate state from a mismatched build with BuildMismatch naming both versions.
   MUST grant the in-memory writer slot to the first agent bridge that binds and MUST downgrade every later bridge to read-only with a ClaimHeld result naming the holder process id.
+  MUST keep at most 1 live bridge connection per agent harness identity: when a second bridge of the same harness binds, the TUI MUST enforce the release of the others directly on the session socket, keeping the bridge most recently connected explicitly through the picker, or the newest-started bridge when none was; it MUST NOT supersede bridges of different harnesses.
+  MUST enforce a disconnect without a persisted request: closing the targeted bridge's connections, releasing any writer slot it held, and refusing its later handshakes with SessionHeld until an explicit connect names it.
+  MUST clear a revoked or departing bridge's bound_to presence and drop any pending bind request for the released session, so no listing shows a bridge connected that the session has cut.
+  MUST emit a binding update for every bridge handshake, writer or read-only, so the footer reflects each connection without waiting for the next writer event.
   MUST mirror the granted writer slot's process id into the session row's writer_pid and MUST clear it when the slot is released.
   MUST release the writer slot when the holder bridge's socket closes, since a closed socket proves the holder is gone.
   MUST apply every inbound frame through the same ordering as user input so remote frames and keystrokes form one total order.
   MUST move the row to Ended and delete the session row on clean exit.
+  MUST clear every bridge row's bound_to that named this session and delete leftover bind and unbind request rows for it when the session closes, so a closed review never leaves bridges shown as connected.
   MUST delete the session row and its writer_pid mirror through the runtime.store prune operation whenever an operation encounters a row past Opening whose socket connection fails.
   MUST write every note mutation to its note row in the same transaction as the in-memory change so notes remain queryable after the session is gone.
 
@@ -70,6 +76,12 @@ feature TuiSessionLifecycle
 
   example holder-death-releases-slot
     the bound bridge process is killed => the TUI observes socket close, frees the writer slot, clears writer_pid, and the next bridge binds as writer without any supersession step.
+
+  example same-harness-supersession
+    two bridges of one harness bind the same review, two crush tabs say => the TUI immediately drops the other bridges' connections and refuses their handshakes until an explicit connect, the footer chip shows only the kept connection, the newer bridge promotes to writer once the slot frees, and no unbind round-trip through the store is involved.
+
+  example disconnect-clears-every-connection
+    the user disconnects the bound bridge from the connect picker => the session closes that bridge's event stream and every connection at once, releases its writer slot, refuses its re-handshakes with SessionHeld, the chip fades and writer_pid clear immediately, and the bridge's bound_to presence clears on its next heartbeat without any persisted disconnect request.
 
   example build-handshake-mismatch
     an older-build bridge sends a note.add to a newer TUI => the TUI returns BuildMismatch naming both build identifiers and applies nothing.
@@ -95,11 +107,13 @@ feature SessionControlApi
   MUST reserve the stdout of the bridge mode for protocol traffic and route its diagnostics to a log file.
   MUST resolve the target session from the selector before dispatch and MUST return AmbiguousSession naming candidate identifiers when more than one live session matches.
   MUST let a bridge that starts before its review opens retry its working-directory match against the session store at bounded intervals until a live session row appears.
-  MUST frame every request, response, and push as newline-delimited JSON carrying a request identifier and shaped for direct translation to the agent protocol.
+  MUST carry every request and response as one HTTP exchange with a JSON body naming a request identifier and shaped for direct translation to the agent protocol.
   MUST accept an epoch on every mutating operation and MUST reject a stale epoch with StaleEpoch and no state change.
   MUST grant read-only results to callers that lack the writer slot and MUST reject mutating operations from a read-only bridge with ClaimHeld.
   MUST count note line targets and mark range offsets in runes and MUST classify notes with chunk's Local versus RemoteReview vocabulary.
-  MUST push each subscribed EventKind to the bound bridge without a client request on the same connection.
+  MUST push each subscribed EventKind to the bound bridge without a client request over its open streaming HTTP response.
+  MUST push a WriterReleased event to every subscriber the moment the writer slot frees, so a read-only bridge knows it can promote itself on its next bind.
+  MUST label every pushed note event with its change action of added, edited, or removed so subscribers can distinguish new commentary from cleanup.
   MUST offer patch text and note contents from the review export only when explicitly requested.
 
   operation ListSessions() -> List<runtime.store.SessionRow>
@@ -152,11 +166,11 @@ feature SessionControlApi
           |  Bridge  |                    | Session  |
           +-----+----+                    +-----+----+
                 |                               |
-                | hello(build)                  |
+                | GET /v1/handshake             |
                 |------------------------------>|
                 |      handshake + epoch        |
                 |<------------------------------|
-                | note.add(file,line,body)      |
+                | POST /v1/notes(body)          |
                 |------------------------------>|
                 |       note id + epoch         |
                 |<------------------------------|

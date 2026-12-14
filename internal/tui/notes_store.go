@@ -6,17 +6,21 @@ import (
 	"strings"
 	"time"
 
+	"chunk/internal/session"
 	"chunk/internal/store"
 )
 
 func nowStamp() string {
-	return time.Now().Format(time.RFC3339)
+	return time.Now().UTC().Format(time.RFC3339)
 }
 
 // ReviewTarget names the review whose notes persist together.
 type ReviewTarget struct {
-	RepoRoot string
-	DiffKey  string
+	RepoRoot    string
+	DiffKey     string
+	SessionPath string
+	// ReloadFor builds a replacement loader for a control-plane reload.
+	ReloadFor func(session.ReloadCommand) (func() ([]byte, error), error)
 }
 
 func (m *reviewModel) attachNotes(st *store.Store, repoRoot, diffKey string) {
@@ -101,7 +105,7 @@ func (m reviewModel) noteFromRow(row store.NoteRow) (reviewNote, bool) {
 		start: start, end: end,
 		oldStart: oldStart, oldEnd: oldEnd,
 		newStart: newStart, newEnd: newEnd,
-		body: row.Body, replyTo: row.ReplyTo, createdAt: row.CreatedAt,
+		body: row.Body, author: row.Author, replyTo: row.ReplyTo, createdAt: row.CreatedAt,
 	}, true
 }
 
@@ -110,9 +114,13 @@ func (m reviewModel) noteRow(n reviewNote) store.NoteRow {
 	if start < 1 {
 		side, start, end = store.SideOld, n.oldStart, n.oldEnd
 	}
+	author := n.author
+	if author == "" {
+		author = "user"
+	}
 	return store.NoteRow{
 		ID: n.id, RepoRoot: m.storeRepo, DiffKey: m.storeDiff,
-		Author: "user", Classification: store.ClassLocal,
+		Author: author, Classification: store.ClassLocal,
 		FilePath: n.filePath, Side: side, StartLine: start, EndLine: end,
 		Body: n.body, ReplyTo: n.replyTo, CreatedAt: n.createdAt,
 	}

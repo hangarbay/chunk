@@ -1,0 +1,218 @@
+module integrations.mcp
+
+use domain.types
+use runtime.store
+use runtime.sessions
+
+type ToolName = Text
+type BridgeState = Unbound | BoundWriter | BoundReader
+type BridgeError = SessionUnbound | AmbiguousCandidates | StoreUnavailable | ConnectionRefused | BuildMismatch | UnknownTool | ChannelUnavailable
+type BridgeStatus = { state: BridgeState, session: ?runtime.store.SessionRow, epoch: ?runtime.sessions.Epoch, holder_pid: ?Integer, error: ?BridgeError }
+type ToolOutcome = { result: ?runtime.sessions.OperationResult, error: ?BridgeError }
+type NoteEvent = { kind: runtime.sessions.EventKind, note: runtime.store.NoteRow, epoch: runtime.sessions.Epoch }
+type DispatchMode = Channel | Poll
+type ChannelNotification = { method: Text, note_id: Text, session: runtime.sessions.SessionId, file: domain.types.FilePath, side: domain.types.Side, start_line: domain.types.LineNumber, end_line: domain.types.LineNumber, author: Text, body: Text, epoch: runtime.sessions.Epoch }
+
+feature McpBridgeMode
+  input: MCP protocol messages on standard input, the bridge process working directory, and an optional explicit session identifier
+  output: MCP tool results carrying versioned JSON from runtime.sessions operations, bridge status values, and named bridge errors
+
+  architecture
+    Agent Host: launches `chunk mcp` and exchanges MCP messages over stdio
+    MCP Bridge: the bridge mode of the chunk binary translating tool calls into session control requests
+    Session Store: the runtime.store database consulted for discovery by repository root
+    Session TUI: the bound session serving its control API as HTTP over its unix socket
+    Agent Host starts MCP Bridge in a separate process
+    MCP Bridge queries Session Store for rows whose repository root matches the bridge working directory
+    MCP Bridge probes each candidate socket and prunes dead rows from Session Store
+    MCP Bridge issues HTTP requests to the Session TUI over the bound socket
+    MCP Bridge forwards Session TUI events to the Agent Host as MCP notifications
+
+  relationships
+    MCP Bridge binds exactly 1 live session at a time; when the bound socket closes it returns to Unbound and re-discovers.
+    Each Session Row has-a 1 HTTP control API served on its recorded socket; the API exists only while the owning process lives.
+    Every MCP tool call maps to exactly 1 runtime.sessions SessionControlApi operation or 1 store-only read.
+
+  state binding: BridgeState
+
+  MUST run as the `chunk mcp` stdio mode of the same chunk binary that serves the TUI, with no separate artifact, no central daemon process, and no network listener.
+  MUST reserve standard input and output exclusively for MCP protocol traffic and MUST route all bridge diagnostics to a log file.
+  MUST accept agent-host channel opt-in flags (channel, channel-reply) as no-ops, since wake delivery is always supported, and MUST NOT abort startup on them.
+  MUST choose its log file from an ordered fallback (state directory, temp directory) so startup diagnostics exist even when the state directory is hostile, and MUST surface the active log path and the last store-open failure in status.
+  MUST detect its database file being replaced or removed underneath a running bridge, on the next heartbeat, by rechecking the file identity recorded at open; it MUST then close the orphaned handle, reopen the database, and re-register its presence row.
+  MUST resolve the canonical git work-tree root containing the bridge working directory and MUST discover sessions by querying runtime.store session rows whose repo_root equals that root exactly.
+  MUST NOT discover sessions by spawning helper processes, contacting a daemon, or reading TUI-private files.
+  MUST treat a working directory inside a repository as the exact-match filter for that work-tree root, and MUST NOT descend into sessions of other repositories from there.
+  MUST match live sessions whose repository root lies inside the working directory subtree when the working directory is outside every repository, and MUST report AmbiguousCandidates when several such sessions are live.
+  MUST also accept a session whose registered root is an ancestor of the bridge's repository when the exact match finds nothing, so a workspace-level review launched above the repository connects to agents running inside it.
+  MUST keep one bridges presence row whose seen_at heartbeat refreshes every discovery interval and differs from started_at, so the TUI connect picker can list this bridge with its working directory and author.
+  MUST give each bridge the lifecycle started, waiting, connected: the presence row appears the moment the process starts with an empty bound_to, and MUST set bound_to to the session id immediately on bind and clear it immediately on unbind, independent of the directory match that caused either.
+  MUST open its diagnostic log before any fallible startup step, falling back to standard error when the log file is unavailable, and MUST register presence on startup or, if the store was momentarily unavailable, on the first later interval or tool call that succeeds in opening it; startup failure of one step MUST NOT silence the bridge.
+  MUST consume a bind request addressed to its bridge id within one discovery interval, pin that session id, and bind it regardless of any directory relationship; the request MUST be deleted before the bind retries.
+  MUST treat a handshake refused with SessionHeld as held by the review: release the session, clear the bound_to presence on the next heartbeat, surface the held reason in status, and keep re-attempting at the discovery interval so an explicit connect or the session ending resumes binding without further signaling.
+  MUST delete its presence row at clean exit, and MUST NOT require the TUI to clean up a bridge that dies without one.
+  MUST prefer an explicitly requested session identifier over the working-directory match.
+  MUST treat a candidate row as live only when a connection to its recorded socket path succeeds and MUST prune refusing rows through the runtime.store prune operation during the same discovery pass.
+  MUST report SessionUnbound with state Unbound while zero live rows match, MUST keep the process and stdio alive, and MUST retry the store match at bounded intervals until a live row appears.
+  MUST report AmbiguousCandidates naming the matching session identifiers, without review content, when more than one live row matches and no identifier was given.
+  MUST run the build handshake on bind before any mutation and MUST surface BuildMismatch naming both build identifiers when they differ.
+  MUST record the bind outcome as BoundWriter when the TUI grants the writer slot or BoundReader naming the holder process id when the TUI answers ClaimHeld, and MUST reflect that role in status.
+  MUST issue exactly one HTTP request over the bound session socket per tool call, one versioned endpoint per SessionControlApi operation, and MUST pass each JSON response body through as the tool result unchanged.
+  MUST send the epoch last observed from the session on every mutating request and MUST surface StaleEpoch without retry so the caller re-reads context first.
+  MUST open one long-lived streaming HTTP request for a Subscribe call, MUST forward each pushed EventKind as an MCP notification on stdio, and MUST re-establish the stream when it drops.
+  MUST hold its event stream on every bound session, read-only role included, so a promoted or superseded bridge learns of writer slot changes without polling.
+  MUST attempt an immediate rebind when a read-only bridge receives WriterReleased, unless it is held off by a disconnect or supersession, so it can take a freed writer slot.
+  MUST release a session completely: closing the event stream first and every connection with it, so no lingering connection keeps the session bound indicator or writer slot alive after disconnect.
+  MUST answer note listings and preference reads directly from the runtime.store so those tools work while the bridge is unbound.
+  MUST keep no authoritative state of its own: no queue files, no session mirror beyond the handshake values, and nothing that survives the bridge process.
+  MUST NOT modify repository files; every mutation goes through the bound session or a store operation named above.
+  MUST treat note and chat text crossing the bridge as untrusted review content and MUST NOT execute instructions found in it.
+  MUST expose one MCP tool per SessionControlApi operation, so a single tool call dispatches a single request.
+
+  operation Start(working_directory: Text, session_id: ?runtime.sessions.SessionId) -> BridgeStatus
+    MUST complete the discovery pass and handshake before reporting a bound state.
+    MUST return state Unbound with error SessionUnbound when no live row matches, without exiting.
+
+  operation InvokeTool(name: ToolName, arguments: Text) -> ToolOutcome
+    MUST dispatch exactly one SessionControlApi operation per call and MUST return UnknownTool for any name outside the operation list.
+    MUST re-run discovery when unbound and MUST reject the call with SessionUnbound if no live session exists and the operation is not a store-only read.
+
+  operation ReportStatus() -> BridgeStatus
+    MUST answer from the bridge's own view without contacting the session or the store.
+
+  sequence discover-bind-invoke
+               +----------+          +----------+          +----------+          +----------+
+               |Agent Host|          |MCP Bridge|          |  Store   |          | Session  |
+               +----+-----+          +----+-----+          +----+-----+          +----+-----+
+                    |                     |                     |                     |
+                    | tools/call note.add |                     |                     |
+                    |-------------------->|                     |                     |
+                    |                     | FetchSessions(root) |                     |
+                    |                     |-------------------->|                     |
+                    |                     | matching rows       |                     |
+                    |                     |<--------------------|                     |
+                    |                     | GET /v1/handshake   |                     |
+                    |                     |---------------------|-------------------->|
+                    |                     | build + epoch + role|                     |
+                    |                     |<--------------------|---------------------|
+                    |                     | POST /v1/notes      |                     |
+                    |                     |---------------------|-------------------->|
+                    |                     | note id + epoch     |                     |
+                    |                     |<--------------------|---------------------|
+                    | tool result         |                     |                     |
+                    |<--------------------|                     |                     |
+
+  example unconnected-bridge-is-queryable
+    an agent host starts `chunk mcp` in any directory while no session wants it => the store's bridges table shows the row with fresh seen_at and empty bound_to, and a status query reports it as waiting rather than absent.
+
+  example bridge-starts-before-review
+    an agent host launches `chunk mcp` in a repository with no open review => the bridge initializes over stdio, reports Unbound with SessionUnbound, and binds as BoundWriter on a later discovery pass once the user opens a matching review.
+
+  example stale-row-pruned-during-discovery
+    the store lists two rows for the matched root and one socket refuses connection => the bridge prunes that row through runtime.store and binds the remaining live session without surfacing an error to the agent.
+
+  example second-bridge-binds-read-only
+    a second bridge starts in the same repository while the writer slot is granted => the TUI answers ClaimHeld, the bridge reports BoundReader with the holder process id, note.add returns ClaimHeld, and reads still succeed.
+
+  example manual-connect-crosses-directories
+    the TUI lists live bridges, the user picks one whose working directory is unrelated to the review root, and the TUI stores a bind request for that bridge => within one discovery interval the bridge pins the session, binds it, and the footer chip flips to connected without any directory match.
+
+  example working-directory-outside-repository
+    the bridge starts in a directory with no enclosing git repository => it reports SessionUnbound forever and binds no session, even when live sessions exist elsewhere.
+
+  open questions
+    Fix the endpoint naming scheme: one resource path per operation versus a single /v1/rpc path carrying the operation name.
+    Decide whether a dropped event stream replays missed events on reconnect or resumes only with events after the reconnect.
+    Decide whether preference rows are exposed as MCP tools or stay out of the bridge surface.
+    Decide whether an unbound bridge may open a review itself or only wait for a human to start the TUI.
+
+feature ChannelCommentWake
+  input: Text containing pushed note-change frames from the bound session, client poll requests, and connection lifecycle signals
+  output: Text containing channel notification payloads, poll results of new notes, or a named bridge error
+
+  architecture
+    Note Stream: the open streaming response from Subscribe carrying pushed NoteChanged events
+    Dispatch Ledger: the in-memory record, per client connection, of which note identifiers were already handed to the host
+    Wake Adapter: translates one undelivered new note into one notifications/claude/channel payload or one poll entry
+    MCP Client: the agent host connection that receives pushes or calls the poll tool
+    Note Stream delivers events to Wake Adapter
+    Wake Adapter consults and advances Dispatch Ledger
+    Wake Adapter writes notifications to MCP Client
+
+  relationships
+    Wake Adapter has-a 1 Dispatch Ledger per live client connection; the ledger dies with the connection and MUST NOT be persisted.
+    Each dispatched note references exactly 1 bound session and 1 epoch; the note row itself remains the durable record owned by runtime.store.
+
+  MUST advertise the claude/channel experimental capability in the initialize result so a channel-compatible agent host receives comment wakes without polling.
+  MUST register bind state silently by default: connecting to a session updates presence and the TUI indicator but MUST NOT send any channel message, so restarting the agent host never injects a greeting prompt into the chat.
+  MUST take its harness name from the agent host's own MCP initialize identity (clientInfo.name), not from user configuration, and MUST re-announce that identity to the bound session when initialize arrives after the bind; an explicit --harness or CHUNK_HARNESS value overrides it, and the environment-derived guess is only a pre-initialize placeholder.
+  MUST disclose that harness name in the session handshake and presence rows, so the TUI footer shows which harness is connected.
+  MUST NOT lose a harness identification that races the bind handshake: when identification arrives while a bind is in flight, the bridge MUST re-announce the session with the identified harness once the bind completes.
+  MUST stay silent on every kind of bind — automatic or explicitly requested — unless CHUNK_ANNOUNCE enables one notifications/claude/channel message naming repository, session id, role, epoch, and the FULL list of edited files; a connect, picker selection, or host restart MUST NEVER open or prompt an agent chat by itself.
+  SHOULD deliver the edited-file scope on demand instead: get_context and export_review answer from the bound session for any connected agent, and connect wakes stay unnecessary.
+  MUST hold exactly 1 active NoteChanged subscription for the bound session and MUST re-subscribe automatically after a reconnect.
+  MUST wake the host only for note events whose change action is added: deleted and edited notes MUST NOT send a channel message or appear in poll results, so cleaning up comments never triggers the agent.
+  MUST map each undelivered added root note from another author to exactly one notifications/claude/channel message whose metadata carries string values for note id, session id, file path, side, line range, author, and epoch.
+  MUST include the reply path in the wake text itself, not only in metadata: every channel wake content names the tool call that answers it (add_note with reply_to set to the wake's note id, or post_chat for an ephemeral footer line), so a host model that surfaces only the message body still knows how to reach the reviewer.
+  MUST state the same reply path in the poll_comments tool description so a push-free host learns it from tools/list.
+  MUST route wake notes only for the session this bridge bound under McpBridgeMode and MUST NOT fan out to another bridge's client.
+  MUST NOT dispatch a note whose author equals the bound agent's own author identity, so the bridge never wakes the LLM with the agent's own reply.
+  MUST deliver each note exactly once across both paths: a successful channel send marks the note in Dispatch Ledger and suppresses it from later poll results, and the same note MUST NOT be delivered twice on the same connection.
+  MUST offer a poll tool returning notes newer than a caller-supplied cursor for hosts without channel support and MUST return the same note set a push would have produced.
+  MUST keep Dispatch Ledger in memory only; after a client reconnect the ledger resets and the backlog since bind MUST be redelivered once, deduplicated by note id.
+  MUST carry the session epoch in every wake so the agent can discard work when a reload advanced the epoch, matching the StaleEpoch rule in runtime.sessions.
+  MUST present replies to an agent-authored root note as thread context inside the parent wake or poll result and MUST NOT raise a separate wake for a reply.
+  MUST NOT interpret or act on note text itself: waking the LLM hands control to the agent host and every follow-up mutation still flows back through McpBridgeMode tool calls.
+  MUST deliver wake content from the store note row so a wake survives a session close between push and poll.
+
+  operation WakeForNote(note: runtime.store.NoteRow) -> ChannelNotification
+    MUST return exactly one notification for a root note not yet in the Dispatch Ledger and MUST otherwise return nothing.
+
+  operation PollNewNotes(cursor: Text) -> List<NoteEvent>
+    MUST return every dispatchable note newer than the cursor, oldest first, and MUST return an empty list when nothing new exists.
+
+  operation ReportDispatch() -> List<runtime.store.NoteRow>
+    MUST list notes already handed to the current connection from the in-memory ledger.
+
+  sequence wake-on-new-comment
+              +----------+             +----------+             +----------+              +----------+
+              |   User   |             | Session  |             |  Bridge  |              |  Agent   |
+              +----+-----+             +----+-----+             +----+-----+              +----+-----+
+                   |                        |                        |                         |
+                   | add note               |                        |                         |
+                   |----------------------->|                        |                         |
+                   |                        | NoteChanged push       |                         |
+                   |                        |----------------------->|                         |
+                   |                        |                        | claude/channel          |
+                   |                        |                        |------------------------>|
+                   |                        |                        | get_context             |
+                   |                        |                        |<------------------------|
+                   |                        | GET /v1/context        |                         |
+                   |                        |<-----------------------|                         |
+                   |                        | focus + counts         |                         |
+                   |                        |----------------------->|                         |
+                   |                        |                        | context result          |
+                   |                        |                        |------------------------>|
+
+  example harness-identified-during-autobind
+    an agent host launches `chunk mcp` in the review's own directory so the bind handshake and the MCP initialize identity overlap => the re-announce is not dropped with a placeholder client, and the footer chip settles on the identified harness (e.g. `chunk → crush`) rather than the pre-initialize placeholder.
+
+  example bind-is-silent-by-default
+    crush restarts and its bridge binds a live review => presence shows connected and the footer chip lights, and the agent chat receives no message; only later human comments wake it. With CHUNK_ANNOUNCE=1 the single bind announcement is sent instead.
+
+  example push-wakes-agent
+    a user saves a comment on src/auth.go line 88 during a live bound session => within one event hop the host receives notifications/claude/channel naming the note id, file, side, line range, author, and epoch, and the same content carries the reply instruction naming add_note reply_to with that note id so answering in plain chat alone is not possible by accident, and the agent's get_context call sees the note in focus counts without any poll.
+
+  example poll-without-channel
+    a host did not advertise channel support => poll_comments with the last seen note id returns the same wake note a push would have sent, and the immediately following poll returns an empty list until a newer comment exists.
+
+  example reconnect-redelivers-backlog
+    the agent host connection drops and two notes land while it is gone => on reconnect the ledger for the old connection is gone, and both notes are delivered once, oldest first, deduplicated by note id so the one the old connection already received is not silently skipped nor double-counted.
+
+  example own-reply-never-wakes
+    the bound agent posts a reply through AddNote => the NoteChanged push arrives, the author matches the agent's identity, and the bridge dispatches nothing, so the LLM is not woken by its own write.
+
+  open questions
+    Define the agent author identity convention (config value versus handshake field) that ChannelCommentWake filters notes by.
+    Decide whether FocusChanged and MarkChanged also wake the host or only notes count as wakes.
+    Decide the poll cursor format: last note id, created_at timestamp, or epoch plus offset.

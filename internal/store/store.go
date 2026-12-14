@@ -23,7 +23,7 @@ import (
 )
 
 // SchemaVersion is the store layout this build understands.
-const SchemaVersion = 1
+const SchemaVersion = 4
 
 // DefaultBusyTimeout bounds how long a write transaction waits for the
 // lock before returning ErrBusyTimeout.
@@ -106,6 +106,16 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "chunk.db"), nil
 }
 
+// RunDir returns ~/.chunk/run, the directory for per-session unix sockets.
+// Socket names live under here to stay within unix socket path length limits.
+func RunDir() (string, error) {
+	dir, err := DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "run"), nil
+}
+
 const schema = `
 CREATE TABLE meta (
 	key   TEXT PRIMARY KEY,
@@ -149,6 +159,26 @@ CREATE TABLE preferences (
 	updated_at TEXT NOT NULL,
 	PRIMARY KEY (scope, repo_root, key)
 );
+CREATE TABLE bridges (
+	id         TEXT PRIMARY KEY,
+	pid        INTEGER NOT NULL,
+	cwd        TEXT NOT NULL,
+	author     TEXT NOT NULL,
+	harness    TEXT NOT NULL DEFAULT '',
+	bound_to   TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL,
+	seen_at    TEXT NOT NULL
+);
+CREATE TABLE bind_requests (
+	bridge_id  TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE unbind_requests (
+	bridge_id  TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
 `
 
 // Open prepares the database at path, creating it with owner-only
@@ -163,11 +193,13 @@ func Open(path string, opts Options) (*Store, error) {
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnwritable, err)
+		if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+			return nil, fmt.Errorf("%w: %v", ErrUnwritable, err)
+		}
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnwritable, err)
-	}
+	// Best effort ownership tightening: an existing directory we cannot
+	// chmod may still be perfectly usable (read-only mounts, sandboxes).
+	_ = os.Chmod(dir, 0o700)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -175,9 +207,7 @@ func Open(path string, opts Options) (*Store, error) {
 		}
 		f.Close()
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnwritable, err)
-	}
+	_ = os.Chmod(path, 0o600)
 	timeout := opts.BusyTimeout
 	if timeout <= 0 {
 		timeout = DefaultBusyTimeout
@@ -216,12 +246,85 @@ func Open(path string, opts Options) (*Store, error) {
 	case onDisk > SchemaVersion:
 		s.writable = false
 	case onDisk < SchemaVersion:
-		db.Close()
-		return nil, fmt.Errorf("%w: database is v%d, this build writes v%d", ErrVersionMismatch, onDisk, SchemaVersion)
+		if err := s.migrate(onDisk); err != nil {
+			db.Close()
+			return nil, err
+		}
+		s.writable = true
 	default:
 		s.writable = true
 	}
 	return s, nil
+}
+
+// migrate upgrades an older database layout in place. v1 lacked the bridge
+// presence and bind-request tables; both are pure additions, so notes and
+// sessions survive untouched.
+func (s *Store) migrate(from int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return classify(err)
+	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS bridges (
+		id         TEXT PRIMARY KEY,
+		pid        INTEGER NOT NULL,
+		cwd        TEXT NOT NULL,
+		author     TEXT NOT NULL,
+		bound_to   TEXT NOT NULL DEFAULT '',
+		started_at TEXT NOT NULL,
+		seen_at    TEXT NOT NULL
+	)`); err != nil {
+		_ = tx.Rollback()
+		return classify(err)
+	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS bind_requests (
+		bridge_id  TEXT PRIMARY KEY,
+		session_id TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		_ = tx.Rollback()
+		return classify(err)
+	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS unbind_requests (
+		bridge_id  TEXT PRIMARY KEY,
+		session_id TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		_ = tx.Rollback()
+		return classify(err)
+	}
+	// v2 databases have the tables but no bind-state column.
+	if !hasColumn(tx, "bridges", "bound_to") {
+		if _, err := tx.Exec(`ALTER TABLE bridges ADD COLUMN bound_to TEXT NOT NULL DEFAULT ''`); err != nil {
+			_ = tx.Rollback()
+			return classify(err)
+		}
+	}
+	// v3 databases lack the harness column.
+	if !hasColumn(tx, "bridges", "harness") {
+		if _, err := tx.Exec(`ALTER TABLE bridges ADD COLUMN harness TEXT NOT NULL DEFAULT ''`); err != nil {
+			_ = tx.Rollback()
+			return classify(err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(SchemaVersion)); err != nil {
+		_ = tx.Rollback()
+		return classify(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return classify(err)
+	}
+	return nil
+}
+
+func hasColumn(tx *sql.Tx, table, column string) bool {
+	var count int
+	row := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column)
+	if err := row.Scan(&count); err != nil {
+		return false
+	}
+	return count > 0
 }
 
 // Path reports the database file backing this handle.

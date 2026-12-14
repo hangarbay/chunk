@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"chunk/internal/store"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunPatchInput(t *testing.T) {
@@ -273,5 +275,35 @@ func gitTestCommand(t *testing.T, dir string, args ...string) {
 	cmd.Dir = dir
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}
+
+func TestSessionStatusReportsWaitingBridges(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	st, err := store.Open("", store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := st.UpsertBridge(store.BridgeRow{ID: "b-wait", PID: 1, CWD: "/nowhere",
+		Author: "claude", StartedAt: now, SeenAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertBridge(store.BridgeRow{ID: "b-bind", PID: 2, CWD: "/here",
+		Author: "agent", BoundTo: "sess-1", StartedAt: now, SeenAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"session", "list"}, nil, &stdout, &stderr); err != nil {
+		t.Fatalf("session list: %v (%s)", err, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"mcp bridges (2 live)", "waiting", "connected to session sess-1", "/nowhere"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
 	}
 }

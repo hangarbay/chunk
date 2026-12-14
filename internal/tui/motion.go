@@ -17,6 +17,7 @@ const (
 	motionMaxDuration    = time.Second
 	motionReloadDuration = 350 * time.Millisecond
 	motionThemeDuration  = 300 * time.Millisecond
+	motionBurstDuration  = 800 * time.Millisecond
 )
 
 type motionFrameMsg struct{ at time.Time }
@@ -26,6 +27,7 @@ type motionTrigger int
 const (
 	motionTriggerReloadApplied motionTrigger = iota
 	motionTriggerThemeChanged
+	motionTriggerAgentConnected
 )
 
 type motionRun struct {
@@ -109,6 +111,15 @@ func (m *reviewModel) startMotion(trigger motionTrigger) {
 		run.effect = fx.Wave{From: fx.TopLeft}
 		run.duration = motionThemeDuration
 		run.base = m.renderedPlain()
+	case motionTriggerAgentConnected:
+		// particles leap from the footer cell where the harness chip
+		// appears; burst glyphs paint over filled cells, unlike ripple rings
+		run.effect = fx.Burst{
+			At:    image.Pt(3, max(m.height-1, 0)),
+			Count: 24,
+			Seed:  uint32(time.Now().UnixNano()),
+		}
+		run.duration = motionBurstDuration
 	default:
 		return
 	}

@@ -43,6 +43,7 @@ feature CommandLine
   MUST require a Git repository for review subcommands and report a distinct diagnostic when the invocation directory is not inside one; invalid revisions MUST surface Git's explanation unchanged.
   MUST support static and versioned JSON status output, browser review, remote pull-request/commit/comparison selection, and Git/Jujutsu/Sapling pager entry points.
   MUST provide versioned machine-readable review/session output and keep raw patch inclusion opt-in.
+  MUST make `chunk session list` read the runtime.store and report every live review session with repository root, epoch, and writer pid, plus every live agent bridge from the bridges presence table marked waiting or connected to its session, pruning session rows whose socket refuses connection.
   MUST provide shell completion and machine-readable command help for supported shells.
   MUST provide standalone markup preview and bundled review-guidance display commands when those features are enabled.
   MUST provide update-check and update commands that respect installation ownership.

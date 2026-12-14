@@ -152,6 +152,23 @@ func (s *Store) FetchNotes(repoRoot, diffKey string, author, file *string) ([]No
 	return all(s.db, scanNote, query, args...)
 }
 
+// FetchNotesByRepo returns every note for one repository across all its
+// diffs, oldest first, for callers that lack the diff identity of a closed
+// session (the bridge poll path).
+func (s *Store) FetchNotesByRepo(repoRoot string, since string) ([]NoteRow, error) {
+	if repoRoot == "" {
+		return nil, fmt.Errorf("%w: repo_root required", ErrConstraintViolation)
+	}
+	query := `SELECT ` + noteCols + ` FROM notes WHERE repo_root = ?`
+	args := []any{repoRoot}
+	if since != "" {
+		query += " AND created_at > ?"
+		args = append(args, since)
+	}
+	query += " ORDER BY created_at, id"
+	return all(s.db, scanNote, query, args...)
+}
+
 // DeleteNotes removes the named rows in one transaction. Reply-thread
 // cleanup is decided by callers that own thread semantics.
 func (s *Store) DeleteNotes(ids []string) error {

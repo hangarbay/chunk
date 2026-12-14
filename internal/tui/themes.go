@@ -191,6 +191,7 @@ type palette struct {
 	removed  lipgloss.Style
 	meta     lipgloss.Style
 	footer   lipgloss.Style
+	brand    lipgloss.Style
 	hunk     lipgloss.Style
 	track    lipgloss.Style
 	thumb    lipgloss.Style
@@ -205,6 +206,7 @@ type palette struct {
 	hover    lipgloss.Color
 	noted    lipgloss.Color
 	selected lipgloss.Color
+	delBg    lipgloss.Color
 }
 
 func paletteFor(theme Theme) palette {
@@ -214,6 +216,7 @@ func paletteFor(theme Theme) palette {
 	p.removed = lipgloss.NewStyle().Foreground(theme.DelFg).Background(theme.DelBg)
 	p.meta = lipgloss.NewStyle().Foreground(theme.MetaFg).Background(theme.MetaBg)
 	p.footer = lipgloss.NewStyle().Foreground(theme.FooterFg).Background(theme.FooterBg)
+	p.brand = lipgloss.NewStyle().Bold(true).Foreground(theme.FooterBg).Background(theme.Accent)
 	p.hunk = lipgloss.NewStyle().Foreground(theme.HunkFg).Background(theme.HunkBg)
 	p.track = lipgloss.NewStyle().Foreground(theme.TrackFg).Background(theme.PanelBg)
 	p.thumb = lipgloss.NewStyle().Bold(true).Foreground(theme.ThumbFg).Background(theme.PanelBg)
@@ -228,5 +231,6 @@ func paletteFor(theme Theme) palette {
 	p.hover = theme.HoverBg
 	p.noted = theme.NotedBg
 	p.selected = theme.SelectedBg
+	p.delBg = theme.DelBg
 	return p
 }
