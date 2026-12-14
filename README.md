@@ -1,19 +1,93 @@
 # chunk
 
-Chunk lets you review Git diffs in the terminal and comment on them line by
-line. One binary does everything: the interactive TUI, the CLI, and the MCP
-bridge mode that agents such as [Crush](https://github.com/charmbracelet/crush)
-use to read and act on reviews.
+<p align="center">
+  <img src="assets/chunk.svg" alt="chunk logo" width="450">
+  <br />
+  <em>Terminal code review where you and your agent work the same diff.</em>
+</p>
 
-## Install
+<p align="center">
+  <video src="assets/demo.mp4" alt="Crush writing a Hello World program in the left pane while chunk reviews the new file in the right pane" width="900" controls muted loop></video>
+</p>
+
+Chunk turns any Git diff into a live, line-addressable review surface in the
+terminal. One binary does everything: the interactive TUI, the CLI, and the
+MCP bridge mode that agents such as
+[Crush](https://github.com/charmbracelet/crush) and Claude Code use to read
+and act on reviews — reply to your notes, navigate, paint marks, and chat.
+
+## Use case
+
+- **Review diffs interactively.** Working-tree changes, staged changes, two
+  revisions, the last commit, or a patch from stdin; select lines and press
+  `c` to comment.
+- **Comments survive the session.** Notes persist in `~/.chunk/chunk.db`
+  keyed by repository + diff and reload on the next launch.
+- **Wire an agent into the same review.** The agent wakes when you save a
+  comment, reads the note, acts, and replies in the thread.
+- **No daemon to run.** One binary is the TUI, the CLI, and the bridge; the
+  only cross-process state is the SQLite store.
+
+## Installation
 
 ```bash
-cd tui
 make release            # tests, then builds dist/chunk
 ```
 
 Go >= 1.27.3 required. On machines where the pinned toolchain download is
 blocked, build with `GOTOOLCHAIN=go1.27.5 make release`.
+
+## How it works
+
+The core loop is a round-trip between you and the agent, with chunk carrying
+the comments in both directions:
+
+```
+   ┌────────────┐    1. comment on a diff line (press c)    ┌────────────────────┐
+   │   human    │ ─────────────────────────────────────────▶│  chunk TUI review  │
+   │  terminal  │ ◀─────────────────────────────────────────│  live session      │
+   └────────────┘    4. reply lands in the same thread      └─────────┬──────────┘
+                                                                      │ 2. note saved
+                                                                      │    to chunk.db
+                                                                      ▼
+                                                            ┌────────────────────┐
+                                                            │  chunk mcp bridge  │
+                                                            └─────────┬──────────┘
+                                              3. wake with note id,    │
+                                                 file + line range    │ (MCP over stdio)
+                                                                      ▼
+                                                            ┌────────────────────┐
+                                                            │   agent (crush)    │
+                                                            │  reads the review, │
+                                                            │  edits the code,   │
+                                                            │  add_note reply    │
+                                                            └────────────────────┘
+```
+
+Underneath that loop there is no central daemon. Cross-process state lives in
+one SQLite database per user (`~/.chunk/chunk.db`), and each live review
+serves its own private HTTP API on a `0600` unix socket under `~/.chunk/run/`:
+
+```
+   ┌──────────────────────────┐         ┌──────────────────────────┐
+   │     agent host           │         │   chunk (TUI review)     │
+   │   Crush / Claude Code    │         │   session e2c4ecaa       │
+   └────────────┬─────────────┘         │   writer slot: ● agent   │
+                │ MCP over stdio        └────────────┬─────────────┘
+                │ one tool per session op            │ HTTP over 0600
+                ▼                                    │ unix socket
+   ┌──────────────────────────┐                       ▼
+   │     chunk mcp bridge     │          ┌──────────────────────────┐
+   │  discovers by repo root  │──write──▶│  ~/.chunk/run/*.sock     │
+   │  heartbeat every 2s      │          └────────────┬─────────────┘
+   └──────┬─────────────┬─────┘                       │
+          │             │                             │
+          ▼             ▼                             ▼
+   ┌────────────────────────────────────────────────────────────┐
+   │                  ~/.chunk/chunk.db                         │
+   │   sessions · bridges · bind_requests · notes (per repo)    │
+   └────────────────────────────────────────────────────────────┘
+```
 
 ## Review a diff
 
@@ -146,3 +220,4 @@ Enter on the bridge already connected here disconnects it. Disconnects are
 enforced by the live session itself, not by stored requests: the bridge's
 connections close, its writer slot releases, and its handshakes are refused
 until it is connected again or the review ends.
+

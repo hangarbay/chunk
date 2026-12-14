@@ -360,7 +360,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			if m.selectionActive {
 				m.selectionEnd = m.clampedSelectionEnd(m.selectionEnd, min(len(m.lines)-1, m.selectionEnd+1))
 			}
-		case "escape":
+		case "esc", "escape":
 			m.selectionActive = false
 			m.selectedNote = ""
 			m.threadActionsActive = false

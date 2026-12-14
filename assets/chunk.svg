@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 140" width="560" height="140" role="img" aria-label="chunk: terminal code review">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#181926"/>
+      <stop offset="1" stop-color="#11111b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#cba6f7"/>
+      <stop offset="1" stop-color="#89b4fa"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f5c2e7"/>
+      <stop offset="0.5" stop-color="#cba6f7"/>
+      <stop offset="1" stop-color="#89b4fa"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="560" height="140" rx="16" fill="url(#bg)"/>
+
+  <!-- terminal window icon -->
+  <g transform="translate(28 26)">
+    <rect x="0" y="0" width="88" height="88" rx="12" fill="#11111b" stroke="url(#accent)" stroke-width="2.5"/>
+    <!-- title bar dots -->
+    <circle cx="14" cy="14" r="3.2" fill="#f38ba8"/>
+    <circle cx="25" cy="14" r="3.2" fill="#f9e2af"/>
+    <circle cx="36" cy="14" r="3.2" fill="#a6e3a1"/>
+    <line x1="0" y1="24" x2="88" y2="24" stroke="#313244" stroke-width="1.5"/>
+    <!-- diff hunks: removed + added lines -->
+    <rect x="12" y="34" width="34" height="6" rx="3" fill="#f38ba8" opacity="0.85"/>
+    <rect x="12" y="34" width="6" height="6" rx="3" fill="#f38ba8"/>
+    <rect x="26" y="50" width="50" height="6" rx="3" fill="#a6e3a1"/>
+    <rect x="12" y="50" width="8" height="6" rx="3" fill="#a6e3a1"/>
+    <rect x="12" y="66" width="42" height="6" rx="3" fill="url(#accent)"/>
+  </g>
+
+  <!-- wordmark -->
+  <text x="140" y="86" font-family="ui-sans-serif, -apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="62" font-weight="700" letter-spacing="-1" fill="url(#word)">chunk</text>
+  <text x="142" y="114" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15" fill="#a6adc8">terminal code review for humans and agents</text>
+</svg>
