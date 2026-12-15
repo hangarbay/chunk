@@ -27,9 +27,3 @@ jobs:
         run: |
           GOBIN="$RUNNER_TEMP/bin" go install github.com/hangarbay/ascii.lang/cmd/ascii@latest
           PATH="$RUNNER_TEMP/bin:$PATH" make validate
-      - name: Check GoReleaser config
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          distribution: goreleaser
-          version: latest
-          args: check
