@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Working with agents · chunk docs</title>
+<meta name="description" content="Wire Crush, Claude Code, or any MCP host into a live chunk review: pairing, tools, comment wakes, and disconnects.">
+<link rel="icon" type="image/svg+xml" href="/assets/chunk.svg">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><img src="/assets/chunk.svg" alt="chunk"></a>
+    <span class="tag">docs</span>
+    <div class="search">
+      <input type="search" placeholder="search docs" aria-label="Search docs">
+      <div class="results" role="listbox"></div>
+    </div>
+    <nav class="topnav">
+      <a href="/docs/" class="active">docs</a>
+      <a href="/">home</a>
+      <a class="btn small" href="https://github.com/hangarbay/chunk">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">getting started</div>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install/">Install</a>
+      <div class="group">guides</div>
+      <a href="/docs/guides/review/">Reviewing a diff</a>
+      <a class="active" href="/docs/guides/agents/">Working with agents</a>
+      <div class="group">reference</div>
+      <a href="/docs/reference/cli/">CLI reference</a>
+      <a href="/docs/reference/architecture/">Architecture</a>
+      <a href="/docs/troubleshooting/">Troubleshooting</a>
+      <div class="group">project</div>
+      <a href="/docs/contributing/">Contributing</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk">GitHub ↗</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk/releases">Releases ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="/docs/">docs</a> / guides / working with agents</div>
+    <h1>Working with agents</h1>
+    <p class="lead"><code>chunk mcp</code> is a stdio MCP server that turns a live review into a set
+    of agent tools. Register it once in your host; from then on the agent can read the review,
+    navigate it, answer your notes, and paint marks.</p>
+
+    <h2 id="connect">Connect an agent</h2>
+    <p>Register the bridge with an absolute path to the binary. For Crush:</p>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">mcp</span> add chunk <span class="flag">--type</span> stdio <span class="flag">--command</span> <span class="arg">/usr/local/bin/chunk</span> \
+  <span class="flag">--args</span> mcp <span class="flag">--channel</span> <span class="arg">true</span></pre></div>
+    <p>For any host that takes JSON, the same server is just:</p>
+    <div class="code" data-lang="json"><span class="lang">json</span><button class="copy">copy</button><pre>{
+  <span class="str">"mcpServers"</span>: {
+    <span class="str">"chunk"</span>: {
+      <span class="str">"command"</span>: <span class="str">"/usr/local/bin/chunk"</span>,
+      <span class="str">"args"</span>: [<span class="str">"mcp"</span>, <span class="str">"--channel"</span>, <span class="str">"true"</span>]
+    }
+  }
+}</pre></div>
+    <p>The bridge learns the harness name from the MCP <code>initialize</code> handshake
+    (<code>clientInfo.name</code>), which is what the footer chip shows
+    (<code>chunk → crush</code>). Use <code>--harness myhost</code> or <code>CHUNK_HARNESS</code>
+    only when a host reports itself incorrectly.</p>
+
+    <h3>Tools</h3>
+    <div class="table-wrap">
+      <table>
+        <tr><th>tool</th><th>purpose</th></tr>
+        <tr><td><code>list_sessions</code></td><td>live reviews for this repository, without their content</td></tr>
+        <tr><td><code>bridge_status</code></td><td>session id, role, epoch, unbind reason</td></tr>
+        <tr><td><code>get_context</code></td><td>current focus, layout, counts</td></tr>
+        <tr><td><code>export_review</code></td><td>file and hunk structure; patch and notes on request</td></tr>
+        <tr><td><code>navigate</code></td><td>move the view to a file, hunk, line, note, or relative offset</td></tr>
+        <tr><td><code>reload_session</code></td><td>refresh the review, or replace its source</td></tr>
+        <tr><td><code>list_notes</code>, <code>add_note</code>, <code>remove_note</code>, <code>clear_notes</code></td><td>read and write notes, including replies via <code>reply_to</code></td></tr>
+        <tr><td><code>apply_notes</code></td><td>write a batch of notes atomically</td></tr>
+        <tr><td><code>add_mark</code>, <code>clear_marks</code></td><td>paint or clear visual ranges on a line</td></tr>
+        <tr><td><code>post_chat</code></td><td>one ephemeral footer line, not a persisted note</td></tr>
+        <tr><td><code>poll_comments</code></td><td>the pull-based fallback for hosts without channel push</td></tr>
+      </table>
+    </div>
+
+    <h2 id="pairing">Pairing</h2>
+    <p>Pairing runs from both sides and needs no keystrokes:</p>
+    <ul>
+      <li>Each bridge registers itself in <code>chunk.db</code> at startup and heartbeats every 2s,
+      whether or not a review is open.</li>
+      <li>The bridge discovers reviews by exact Git work-tree root of its working directory.</li>
+      <li>The review scans for waiting bridges inside <code>reviewModel.sessionRepo</code> every 2s
+      and queues a bind request for the newest one.</li>
+    </ul>
+    <p>An automatic pass never overrides you. A bridge you disconnected is remembered and left
+    alone, an outstanding manual pick blocks auto-pairing, only one bind request may be pending per
+    bridge, and three unanswered attempts retire a presence row until it changes.</p>
+
+    <div class="callout tip">
+      <b>Manual connect</b>
+      <p>Press <code>a</code> in the TUI to list live bridges with author, directory, pid, and
+      heartbeat age, then pick one. Selecting it stores a bind request that the bridge consumes
+      within a heartbeat, so the session binds regardless of directories.</p>
+    </div>
+
+    <h2 id="wakes">Comment wakes</h2>
+    <p>When you save a note, the bridge pushes <code>notifications/claude/channel</code> carrying
+    the note id, file, line range, author, and epoch. The wake text spells out how to answer:</p>
+    <div class="code" data-lang="bash"><span class="lang">text</span><button class="copy">copy</button><pre>new comment on internal/tui/view.go:118-124 by you (note 3f2a91)
+reply with add_note(reply_to=<span class="str">"3f2a91"</span>, ...) or post_chat</pre></div>
+    <p>Hosts without channel support use <code>poll_comments</code>, whose description carries the
+    same reply path. A chat-only answer never reaches the review, which is why the instruction
+    lives in the message body rather than only in metadata. The agent's own notes never wake it.</p>
+    <p>Connects are silent: no chat prompt, no announcement. To log each bind as one line naming
+    repo, session, role, and epoch, start the bridge with <code>CHUNK_ANNOUNCE=1</code>.</p>
+
+    <h2 id="roles">Writer, readers, and harnesses</h2>
+    <p>Each review has one writer slot. The first bridge to bind takes it and receives
+    <code>chunk → crush</code> in the footer; later bridges attach read-only. The TUI keeps at most
+    one live connection per harness and cuts off the others, with the newest-started or explicitly
+    picked bridge winning. When several harnesses share the session, the footer shows
+    <code>×N</code>.</p>
+    <p>Mutating calls carry the epoch and build of the frame they were computed against, so a stale
+    bridge gets <code>StaleEpoch</code> rather than clobbering a newer review.</p>
+
+    <h2 id="disconnect">Connect and disconnect</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">chunk</span> session list                     <span class="cmt"># sessions + bridges, waiting or connected</span>
+<span class="cmd">chunk</span> session list <span class="flag">--json</span>              <span class="cmt"># versioned machine output</span>
+<span class="cmd">chunk</span> session connect <span class="arg">&lt;bridge-id&gt;</span>      <span class="cmt"># pin a bridge to this session</span>
+<span class="cmd">chunk</span> session disconnect <span class="arg">&lt;bridge-id&gt;</span>   <span class="cmt"># sever it now</span>
+<span class="cmd">chunk</span> session disconnect <span class="flag">--all</span>         <span class="cmt"># release everything bound here</span></pre></div>
+    <p>Disconnects are enforced by the live session: the bridge's connections close, the writer slot
+    releases with a <code>writer_released</code> event, and later handshakes are refused as
+    <code>session_held</code> until an explicit connect. No unbind request rows are involved, so a
+    disconnected bridge stays disconnected across restarts of the review.</p>
+
+    <div class="pager">
+      <a class="prev" href="/docs/guides/review/"><span class="dir">previous</span>Reviewing a diff</a>
+      <a class="next" href="/docs/reference/cli/"><span class="dir">next</span>CLI reference</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#connect">Connect an agent</a>
+      <a href="#pairing">Pairing</a>
+      <a href="#wakes">Comment wakes</a>
+      <a href="#roles">Writer, readers, harnesses</a>
+      <a href="#disconnect">Connect and disconnect</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>chunk · MIT © Rudresh Amin</span>
+    <span class="right">
+      <a href="/">home</a>
+      <a href="https://github.com/hangarbay/chunk">source</a>
+      <a href="https://github.com/hangarbay/chunk/releases">releases</a>
+    </span>
+  </div>
+</footer>
+<script src="/assets/docs.js"></script>
+</body>
+</html>

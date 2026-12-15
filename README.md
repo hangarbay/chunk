@@ -7,7 +7,16 @@
 </p>
 
 <p align="center">
-  <a href="assets/demo.mp4"><img src="assets/demo.gif" alt="Crush writing a Hello World program in the left pane while chunk reviews the new file in the right pane" width="900"></a>
+  <a href="https://chunk.hbay.dev"><img src="https://img.shields.io/badge/site-chunk.hbay.dev-89b4fa" alt="Landing page"></a>
+  <a href="https://github.com/hangarbay/chunk/releases"><img src="https://img.shields.io/github/v/release/hangarbay/chunk" alt="Latest release"></a>
+  <a href="https://github.com/hangarbay/chunk/actions/workflows/ci.yml"><img src="https://github.com/hangarbay/chunk/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/hangarbay/chunk" alt="License: MIT"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/hangarbay/chunk" alt="Go version"></a>
+  <a href="https://github.com/hangarbay/homebrew.repo"><img src="https://img.shields.io/badge/homebrew-hangarbay%2Fhomebrew.repo-orange" alt="Homebrew tap"></a>
+</p>
+
+<p align="center">
+  <a href="assets/demo.gif"><img src="assets/demo.gif" alt="Crush writing a Hello World program in the left pane while chunk reviews the new file in the right pane" width="900"></a>
 </p>
 
 Chunk turns any Git diff into a live, line-addressable review surface in the
@@ -15,6 +24,9 @@ terminal. One binary does everything: the interactive TUI, the CLI, and the
 MCP bridge mode that agents such as
 [Crush](https://github.com/charmbracelet/crush) and Claude Code use to read
 and act on reviews — reply to your notes, navigate, paint marks, and chat.
+
+Full documentation, including install options, the MCP tool surface, and the
+architecture, lives at [chunk.hbay.dev/docs](https://chunk.hbay.dev/docs).
 
 ## Use case
 
@@ -262,4 +274,30 @@ Enter on the bridge already connected here disconnects it. Disconnects are
 enforced by the live session itself, not by stored requests: the bridge's
 connections close, its writer slot releases, and its handshakes are refused
 until it is connected again or the review ends.
+
+## Contributing
+
+Issues and pull requests are welcome. Behavior is specified before it is
+implemented: the ASCII-lang specs live in [`ascii/`](ascii/) and must be
+updated alongside any behavior change, then validated with
+`ascii validate ascii` (or `make validate`). Before sending a change:
+
+```bash
+make test      # go test ./...
+make vet       # go vet ./...
+make validate  # ascii validate ascii
+```
+
+Run `make integTest` from a normal terminal for the steep-driven end-to-end
+suite; it needs a PTY and skips inside agent shells.
+
+## Release
+
+Tagged releases publish binaries, a Homebrew formula, and an RPM. The process
+is documented in [`RELEASE.md`](RELEASE.md).
+
+## License
+
+MIT. See [`LICENSE`](LICENSE) — use it, fork it, ship it, sell it; just keep
+the copyright notice and license text with copies of the software.
 

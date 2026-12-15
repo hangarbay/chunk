@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contributing · chunk docs</title>
+<meta name="description" content="How to contribute to chunk: specs first, tests, and the commands CI runs.">
+<link rel="icon" type="image/svg+xml" href="/assets/chunk.svg">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><img src="/assets/chunk.svg" alt="chunk"></a>
+    <span class="tag">docs</span>
+    <div class="search">
+      <input type="search" placeholder="search docs" aria-label="Search docs">
+      <div class="results" role="listbox"></div>
+    </div>
+    <nav class="topnav">
+      <a href="/docs/" class="active">docs</a>
+      <a href="/">home</a>
+      <a class="btn small" href="https://github.com/hangarbay/chunk">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">getting started</div>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install/">Install</a>
+      <div class="group">guides</div>
+      <a href="/docs/guides/review/">Reviewing a diff</a>
+      <a href="/docs/guides/agents/">Working with agents</a>
+      <div class="group">reference</div>
+      <a href="/docs/reference/cli/">CLI reference</a>
+      <a href="/docs/reference/architecture/">Architecture</a>
+      <a href="/docs/troubleshooting/">Troubleshooting</a>
+      <div class="group">project</div>
+      <a class="active" href="/docs/contributing/">Contributing</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk">GitHub ↗</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk/releases">Releases ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="/docs/">docs</a> / project / contributing</div>
+    <h1>Contributing</h1>
+    <p class="lead">Issues and pull requests are welcome. The one rule that is not negotiable:
+    behavior is specified before it is implemented.</p>
+
+    <h2 id="specs">Specs first</h2>
+    <p>The ASCII-lang specs in <code>ascii/</code> own behavior: the review UI, session lifecycle
+    and the control API, the store schema, and the agent bridge. Change the spec with the code,
+    then validate:</p>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">make</span> validate   <span class="cmt"># ascii validate ascii</span></pre></div>
+    <p>CI runs the same command, so a spec that does not validate blocks the merge.</p>
+
+    <h2 id="checks">Checks</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">make</span> test       <span class="cmt"># go test ./...</span>
+<span class="cmd">make</span> vet        <span class="cmt"># go vet ./...</span>
+<span class="cmd">make</span> validate   <span class="cmt"># ascii validate ascii</span>
+<span class="cmd">make</span> integTest  <span class="cmt"># steep end-to-end suite (needs a PTY)</span></pre></div>
+    <p>CI additionally runs the test suite under <code>-race</code>, checks
+    <code>go mod tidy -diff</code>, and validates the GoReleaser config. If you touch TUI state or
+    anything concurrent, run the race suite locally too:</p>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">go</span> test <span class="flag">-race</span> ./...</pre></div>
+
+    <h2 id="toolchain">Toolchain</h2>
+    <p>The module targets Go 1.27.3 but pins <code>toolchain go1.27.5</code>. On machines where the
+    1.27.3 download is blocked, prefix commands with <code>GOTOOLCHAIN=go1.27.5</code>; that
+    toolchain is cached.</p>
+
+    <h2 id="site">This website</h2>
+    <p>The site is plain HTML with one stylesheet and one script, no build step. Sources live in
+    <code>site/</code>; <code>make site-build</code> assembles <code>_site/</code> and
+    <code>make site</code> serves it on <code>:8080</code>. Pages deploys the artifact whenever
+    <code>site/</code> or <code>assets/</code> changes on <code>main</code>.</p>
+
+    <h2 id="style">Style</h2>
+    <ul>
+      <li>Follow the surrounding code; match naming and error handling rather than inventing new
+      patterns.</li>
+      <li>No daemon, no background service, no network listener beyond the per-review unix
+      socket.</li>
+      <li>Keep tests deterministic: models built by <code>newReviewModel</code> stay motion-free
+      and leave auto-pair and auto-refresh off.</li>
+      <li>Never hand-author per-theme palettes; derive colors through the bubbletint catalog.</li>
+    </ul>
+
+    <h2 id="license">License</h2>
+    <p>MIT. By contributing you agree your changes ship under the same license.</p>
+
+    <div class="pager">
+      <a class="prev" href="/docs/troubleshooting/"><span class="dir">previous</span>Troubleshooting</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#specs">Specs first</a>
+      <a href="#checks">Checks</a>
+      <a href="#toolchain">Toolchain</a>
+      <a href="#site">This website</a>
+      <a href="#style">Style</a>
+      <a href="#license">License</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>chunk · MIT © Rudresh Amin</span>
+    <span class="right">
+      <a href="/">home</a>
+      <a href="https://github.com/hangarbay/chunk">source</a>
+      <a href="https://github.com/hangarbay/chunk/releases">releases</a>
+    </span>
+  </div>
+</footer>
+<script src="/assets/docs.js"></script>
+</body>
+</html>

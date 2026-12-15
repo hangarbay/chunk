@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview · chunk docs</title>
+<meta name="description" content="chunk turns any Git diff into a live, line-addressable review surface in the terminal, and wires AI agents into the same review through an MCP bridge.">
+<link rel="icon" type="image/svg+xml" href="/assets/chunk.svg">
+<link rel="stylesheet" href="/assets/site.css">
+<meta property="og:type" content="website">
+<meta property="og:title" content="chunk docs · overview">
+<meta property="og:url" content="https://chunk.hbay.dev/docs/">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><img src="/assets/chunk.svg" alt="chunk"></a>
+    <span class="tag">docs</span>
+    <div class="search">
+      <input type="search" placeholder="search docs" aria-label="Search docs">
+      <div class="results" role="listbox"></div>
+    </div>
+    <nav class="topnav">
+      <a href="/docs/" class="active">docs</a>
+      <a href="/">home</a>
+      <a class="btn small" href="https://github.com/hangarbay/chunk">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">getting started</div>
+      <a class="active" href="/docs/">Overview</a>
+      <a href="/docs/install/">Install</a>
+      <div class="group">guides</div>
+      <a href="/docs/guides/review/">Reviewing a diff</a>
+      <a href="/docs/guides/agents/">Working with agents</a>
+      <div class="group">reference</div>
+      <a href="/docs/reference/cli/">CLI reference</a>
+      <a href="/docs/reference/architecture/">Architecture</a>
+      <a href="/docs/troubleshooting/">Troubleshooting</a>
+      <div class="group">project</div>
+      <a href="/docs/contributing/">Contributing</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk">GitHub ↗</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk/releases">Releases ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="/docs/">docs</a> / overview</div>
+    <h1>chunk docs</h1>
+    <p class="lead">chunk turns any Git diff into a live, line-addressable review surface in the
+    terminal, and lets both humans and AI agents act on it. One binary is the TUI, the CLI, and
+    the MCP bridge; the only cross-process state is a SQLite store.</p>
+
+    <div class="cards">
+      <a class="card" href="/docs/install/">
+        <b>Install</b>
+        <span>Homebrew, dnf, Go, or from source. Two minutes.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/guides/review/">
+        <b>Reviewing a diff</b>
+        <span>Select lines, comment, thread, reply. The keys that matter.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/guides/agents/">
+        <b>Working with agents</b>
+        <span>Register <code>chunk mcp</code> in Crush or Claude Code and let the agent answer your notes.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/reference/cli/">
+        <b>CLI reference</b>
+        <span>Every command, flag, and output format.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/reference/architecture/">
+        <b>Architecture</b>
+        <span>Unix sockets, the writer slot, epochs, and the store.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/troubleshooting/">
+        <b>Troubleshooting</b>
+        <span>Pairing fails? Bridge stuck? Start here.</span>
+        <span class="arrow">→</span>
+      </a>
+    </div>
+
+    <h2 id="the-core-loop">The core loop</h2>
+    <p>The product is a round-trip between you and the agent, with chunk carrying the comments in
+    both directions:</p>
+    <ol>
+      <li>You comment on a diff line in the TUI.</li>
+      <li>The note lands in <code>~/.chunk/chunk.db</code> keyed by repository and diff.</li>
+      <li>The bridge pushes a wake to the agent naming the file, line range, and note id.</li>
+      <li>The agent reads the review, edits the code, and replies in the same thread.</li>
+    </ol>
+    <p>The review also re-reads its own source while it is open, so a diff the agent generates
+    appears without a keystroke; <code>r</code> reloads immediately.</p>
+
+    <h2 id="where-to-go-next">Where to go next</h2>
+    <ul>
+      <li>New here: <a href="/docs/install/">Install</a>, then <a href="/docs/guides/review/">Reviewing a diff</a>.</li>
+      <li>Wiring an agent: <a href="/docs/guides/agents/">Working with agents</a> and the <a href="/docs/reference/cli/">MCP flags</a>.</li>
+      <li>Curious about the design: <a href="/docs/reference/architecture/">Architecture</a>.</li>
+    </ul>
+
+    <div class="pager">
+      <a href="/docs/install/"><span class="dir">next</span>Install</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#content">chunk docs</a>
+      <a href="#the-core-loop">The core loop</a>
+      <a href="#where-to-go-next">Where to go next</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>chunk · MIT © Rudresh Amin</span>
+    <span class="right">
+      <a href="/">home</a>
+      <a href="https://github.com/hangarbay/chunk">source</a>
+      <a href="https://github.com/hangarbay/chunk/releases">releases</a>
+    </span>
+  </div>
+</footer>
+<script src="/assets/docs.js"></script>
+</body>
+</html>

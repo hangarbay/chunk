@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture · chunk docs</title>
+<meta name="description" content="How chunk works under the hood: the store, unix sockets, the writer slot, epochs, and pairing.">
+<link rel="icon" type="image/svg+xml" href="/assets/chunk.svg">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><img src="/assets/chunk.svg" alt="chunk"></a>
+    <span class="tag">docs</span>
+    <div class="search">
+      <input type="search" placeholder="search docs" aria-label="Search docs">
+      <div class="results" role="listbox"></div>
+    </div>
+    <nav class="topnav">
+      <a href="/docs/" class="active">docs</a>
+      <a href="/">home</a>
+      <a class="btn small" href="https://github.com/hangarbay/chunk">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">getting started</div>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install/">Install</a>
+      <div class="group">guides</div>
+      <a href="/docs/guides/review/">Reviewing a diff</a>
+      <a href="/docs/guides/agents/">Working with agents</a>
+      <div class="group">reference</div>
+      <a href="/docs/reference/cli/">CLI reference</a>
+      <a class="active" href="/docs/reference/architecture/">Architecture</a>
+      <a href="/docs/troubleshooting/">Troubleshooting</a>
+      <div class="group">project</div>
+      <a href="/docs/contributing/">Contributing</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk">GitHub ↗</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk/releases">Releases ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="/docs/">docs</a> / reference / architecture</div>
+    <h1>Architecture</h1>
+    <p class="lead">chunk has no central daemon. Cross-process state lives in one per-user SQLite
+    file, and each live review serves its own private HTTP API on a socket that exists only while
+    the review does.</p>
+
+    <pre class="diagram">   ┌──────────────────────────┐         ┌──────────────────────────┐
+   │     agent host           │         │   chunk (TUI review)     │
+   │   Crush / Claude Code    │         │   session e2c4ecaa       │
+   └────────────┬─────────────┘         │   writer slot: ● agent   │
+                │ MCP over stdio        └────────────┬─────────────┘
+                │ one tool per session op            │ HTTP over 0600
+                ▼                                    │ unix socket
+   ┌──────────────────────────┐                       ▼
+   │     chunk mcp bridge     │          ┌──────────────────────────┐
+   │  discovers by repo root  │──write──▶│  ~/.chunk/run/*.sock     │
+   │  heartbeat every 2s      │          └────────────┬─────────────┘
+   └──────┬─────────────┬─────┘                       │
+          │             │                             │
+          ▼             ▼                             ▼
+   ┌────────────────────────────────────────────────────────────┐
+   │                  ~/.chunk/chunk.db                         │
+   │   sessions · bridges · bind_requests · notes (per repo)    │
+   └────────────────────────────────────────────────────────────┘</pre>
+
+    <h2 id="store">The store</h2>
+    <p><code>~/.chunk/chunk.db</code> is the only durable state. Schema v2 carries:</p>
+    <ul>
+      <li><b>sessions</b> — one row per live review: session id, repo root, diff key, epoch,
+      writer pid, bound_to.</li>
+      <li><b>bridges</b> — presence rows for <code>chunk mcp</code> processes: id, pid, cwd,
+      author, harness, seen_at (refreshed every 2s), bound_to.</li>
+      <li><b>bind_requests</b> — one row per manual pick, consumed by the bridge within a
+      heartbeat.</li>
+      <li><b>notes</b> — reviews' comments, keyed by repo root plus diff key (the v1 review shape),
+      with threads and replies.</li>
+    </ul>
+    <p>v1 databases migrate in place; nothing to run by hand.</p>
+
+    <h2 id="sockets">Sockets and the control API</h2>
+    <p>Each live review listens on its own <code>0600</code> unix socket under
+    <code>~/.chunk/run/</code> and serves the HTTP surface the bridge mirrors as MCP tools. The
+    socket is owned by the review process, so a crashed review leaves a dead socket row that the
+    bridge prunes on its next probe. When the socket closes, the writer slot releases
+    automatically.</p>
+
+    <h2 id="writer">Writer slot and epochs</h2>
+    <p>A review has a single writer slot. The first bound bridge holds it; later bridges attach
+    read-only. The TUI keeps at most one live connection per harness and cuts off the others,
+    newest-started or explicitly picked first.</p>
+    <p>Mutating frames carry an epoch and a build stamp. A reload bumps the epoch and syncs it
+    through <code>reviewModel.epochSync</code>, so a bridge holding an older frame gets
+    <code>StaleEpoch</code> instead of writing notes against lines that moved.</p>
+
+    <h2 id="pairing">Pairing</h2>
+    <p>Two unattended 2s passes run while a review is open, both toggleable in preferences and
+    enabled only when motion-capable mode starts:</p>
+    <ol>
+      <li><b>Pairing pass.</b> Queues a bind request for the newest waiting bridge inside the
+      repository.</li>
+      <li><b>Source poll.</b> Applies a reload when the patch bytes changed, deferring while the
+      composer, a thread, a picker, or a motion owns the screen.</li>
+    </ol>
+    <p>Guardrails: a severed bridge is remembered in <code>reviewModel.disconnected</code>, an
+    outstanding manual pick blocks auto-pairing, one pending bind request per bridge, and three
+    unanswered attempts retire a presence row until it changes.</p>
+
+    <h2 id="wakes">Wake pipeline</h2>
+    <p>A human note triggers the bridge's channel push (<code>notifications/claude/channel</code>)
+    with the note id, file, line range, author, and epoch; hosts without channels pull the same
+    feed through <code>poll_comments</code>. The agent's own notes never wake it, and replies fold
+    into their parent wake.</p>
+
+    <h2 id="recovery">Recovery and logs</h2>
+    <ul>
+      <li>Wipe or replace <code>chunk.db</code> under a running bridge and its heartbeat detects
+      the inode change, reopens the store, and re-registers.</li>
+      <li>The TUI appends to <code>~/.chunk/logs/tui-&lt;pid&gt;.log</code> (row inserts, socket
+      bind failures, writer grant/release, shutdown); the bridge to
+      <code>mcp-&lt;pid&gt;.log</code>, falling back to <code>$TMPDIR</code>, <code>/tmp</code>,
+      then stderr. Both are <code>0600</code>.</li>
+    </ul>
+
+    <h2 id="specs">Specs</h2>
+    <p>Behavior is specified before it is coded. The ASCII-lang specs under <code>ascii/</code>
+    own the review UI (<code>ui/terminal.ascii</code>), session lifecycle and the control API
+    (<code>runtime/sessions.ascii</code>), the store schema (<code>runtime/store.ascii</code>),
+    and the agent bridge (<code>integrations/mcp.ascii</code>). CI runs
+    <code>ascii validate ascii</code> on every change.</p>
+
+    <div class="pager">
+      <a class="prev" href="/docs/reference/cli/"><span class="dir">previous</span>CLI reference</a>
+      <a class="next" href="/docs/troubleshooting/"><span class="dir">next</span>Troubleshooting</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#store">The store</a>
+      <a href="#sockets">Sockets and the control API</a>
+      <a href="#writer">Writer slot and epochs</a>
+      <a href="#pairing">Pairing</a>
+      <a href="#wakes">Wake pipeline</a>
+      <a href="#recovery">Recovery and logs</a>
+      <a href="#specs">Specs</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>chunk · MIT © Rudresh Amin</span>
+    <span class="right">
+      <a href="/">home</a>
+      <a href="https://github.com/hangarbay/chunk">source</a>
+      <a href="https://github.com/hangarbay/chunk/releases">releases</a>
+    </span>
+  </div>
+</footer>
+<script src="/assets/docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reviewing a diff · chunk docs</title>
+<meta name="description" content="Open a review, select lines, comment, thread, and reply in chunk's terminal review surface.">
+<link rel="icon" type="image/svg+xml" href="/assets/chunk.svg">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><img src="/assets/chunk.svg" alt="chunk"></a>
+    <span class="tag">docs</span>
+    <div class="search">
+      <input type="search" placeholder="search docs" aria-label="Search docs">
+      <div class="results" role="listbox"></div>
+    </div>
+    <nav class="topnav">
+      <a href="/docs/" class="active">docs</a>
+      <a href="/">home</a>
+      <a class="btn small" href="https://github.com/hangarbay/chunk">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">getting started</div>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install/">Install</a>
+      <div class="group">guides</div>
+      <a class="active" href="/docs/guides/review/">Reviewing a diff</a>
+      <a href="/docs/guides/agents/">Working with agents</a>
+      <div class="group">reference</div>
+      <a href="/docs/reference/cli/">CLI reference</a>
+      <a href="/docs/reference/architecture/">Architecture</a>
+      <a href="/docs/troubleshooting/">Troubleshooting</a>
+      <div class="group">project</div>
+      <a href="/docs/contributing/">Contributing</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk">GitHub ↗</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk/releases">Releases ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="/docs/">docs</a> / guides / reviewing a diff</div>
+    <h1>Reviewing a diff</h1>
+    <p class="lead">chunk is a terminal review surface with a mouse and a keyboard. Open a diff,
+    point at lines, and press <code>c</code>. That is the whole interaction; everything else is
+    persistence and agent wiring.</p>
+
+    <h2 id="open">Open a review</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">chunk</span>                     <span class="cmt"># working-tree changes</span>
+<span class="cmd">chunk</span> diff <span class="flag">--staged</span>       <span class="cmt"># staged changes</span>
+<span class="cmd">chunk</span> diff HEAD~<span class="arg">2</span> HEAD    <span class="cmt"># between two revisions</span>
+<span class="cmd">chunk</span> show                <span class="cmt"># last commit (HEAD by default)</span>
+<span class="cmd">chunk</span> <span class="flag">--patch</span> &lt; patch     <span class="cmt"># a patch from stdin</span>
+<span class="cmd">chunk</span> <span class="flag">--static</span>            <span class="cmt"># print the patch, no TUI</span></pre></div>
+    <p>A pathspec goes after <code>--</code>: <code>chunk diff -- internal/tui</code> reviews only
+    that directory. <code>--nested</code> aggregates repositories nested inside the loaded ones.</p>
+
+    <h2 id="comment">Select and comment</h2>
+    <p>Click a line to select it, drag to select a range, or move with <code>j</code>/<code>k</code>
+    and the arrows. Press <code>c</code> to open the composer anchored to the selection. The note
+    records the file, side (old or new), and 1-based line range, so it survives edits to the rest
+    of the file.</p>
+    <p>Comments persist in <code>~/.chunk/chunk.db</code>, keyed by repository root and diff key,
+    and reload the next time you open the same review.</p>
+
+    <h2 id="threads">Threads and replies</h2>
+    <p>Press <code>Enter</code> on an existing comment, or click it, to open the thread actions
+    modal. From there you can reply, edit, or delete the note. Replies nest under their parent and
+    fold into one wake when an agent answers.</p>
+
+    <h2 id="marks">Marks</h2>
+    <p>Agents can paint visual-only ranges on a line (<code>add_mark</code>) in tones like
+    <code>match</code>, <code>info</code>, <code>warning</code>, <code>error</code>, or
+    <code>dim</code>. Marks never persist as data and never become notes; they are how an agent
+    points at a span while it explains something. Clear them from the agent side with
+    <code>clear_marks</code>.</p>
+
+    <h2 id="keys">Keys</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>key</th><th>action</th></tr>
+        <tr><td><code>j</code> / <code>k</code>, arrows, wheel</td><td>move the cursor or scroll</td></tr>
+        <tr><td>click, drag</td><td>select a line or a range</td></tr>
+        <tr><td><code>c</code></td><td>comment on the current selection</td></tr>
+        <tr><td><code>Enter</code> on a comment</td><td>open the thread actions modal</td></tr>
+        <tr><td><code>r</code></td><td>reload the review source immediately</td></tr>
+        <tr><td><code>a</code></td><td>agent picker: connect a bridge, or disconnect the bound one</td></tr>
+        <tr><td><code>/</code></td><td>preferences pane</td></tr>
+        <tr><td><code>q</code></td><td>quit; notes stay in the store</td></tr>
+      </table>
+    </div>
+
+    <h2 id="refresh">Auto-refresh and reloads</h2>
+    <p>While a review is open, chunk polls its source and applies a reload only when the patch
+    bytes changed, so a diff your agent just generated appears on its own. Reloads are deferred
+    while the composer, a thread, a picker, or a motion owns the screen. <code>r</code> forces one
+    immediately.</p>
+    <div class="callout tip">
+      <b>Tip</b>
+      <p>Each reload bumps the review epoch. Bridges holding an old epoch get <code>StaleEpoch</code>
+      instead of writing a note against lines that no longer exist.</p>
+    </div>
+
+    <h2 id="preferences">Preferences and themes</h2>
+    <p>The <code>/</code> pane holds four things: the theme picker, the motion toggle, and the
+    <code>Auto-pair agent</code> and <code>Auto-refresh</code> switches. Themes come from a curated
+    bubbletint registry (about 22 tints, default <code>catppuccin_mocha</code>), and both toggles
+    default to on. Preferences persist in <code>chunk.db</code>.</p>
+    <p>Motion is limited to two transitions: an unfold on a successful reload, and a wave swept
+    across the previous frame when the theme changes. Turning motion off makes the TUI fully
+    static.</p>
+
+    <div class="pager">
+      <a class="prev" href="/docs/install/"><span class="dir">previous</span>Install</a>
+      <a class="next" href="/docs/guides/agents/"><span class="dir">next</span>Working with agents</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#open">Open a review</a>
+      <a href="#comment">Select and comment</a>
+      <a href="#threads">Threads and replies</a>
+      <a href="#marks">Marks</a>
+      <a href="#keys">Keys</a>
+      <a href="#refresh">Auto-refresh and reloads</a>
+      <a href="#preferences">Preferences and themes</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>chunk · MIT © Rudresh Amin</span>
+    <span class="right">
+      <a href="/">home</a>
+      <a href="https://github.com/hangarbay/chunk">source</a>
+      <a href="https://github.com/hangarbay/chunk/releases">releases</a>
+    </span>
+  </div>
+</footer>
+<script src="/assets/docs.js"></script>
+</body>
+</html>

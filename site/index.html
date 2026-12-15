@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chunk · terminal code review where you and your agent work the same diff</title>
+<meta name="description" content="chunk turns any Git diff into a live, line-addressable review surface in the terminal, and wires AI agents into the same review through an MCP bridge. No daemon.">
+<link rel="icon" type="image/svg+xml" href="/assets/chunk.svg">
+<link rel="stylesheet" href="/assets/site.css">
+<meta property="og:type" content="website">
+<meta property="og:title" content="chunk · terminal code review with your agent">
+<meta property="og:description" content="Review diffs, comment on lines, and let agents like Crush or Claude Code answer in the same thread. One binary: TUI, CLI, and MCP bridge.">
+<meta property="og:image" content="/assets/demo.gif">
+<meta property="og:url" content="https://chunk.hbay.dev">
+<meta name="theme-color" content="#11111b">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><img src="/assets/chunk.svg" alt="chunk"></a>
+    <nav class="topnav">
+      <a href="/docs/">docs</a>
+      <a href="/docs/guides/agents/">agents</a>
+      <a href="/docs/reference/cli/">cli</a>
+      <a class="btn small" href="https://github.com/hangarbay/chunk">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<main id="content">
+  <section class="hero">
+    <img class="logo" src="/assets/chunk.svg" alt="chunk: terminal code review">
+    <h1>Terminal code review where you and your agent<br><span class="hl">work the same diff</span></h1>
+    <p class="lede">
+      <code>chunk</code> turns any Git diff into a live, line-addressable review surface. Comment on
+      a line and the agent wired to that review wakes up, reads your note, fixes the code, and
+      answers in the same thread. One binary: the TUI, the CLI, and the MCP bridge. No daemon to run.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="/docs/install/">Install chunk</a>
+      <a class="btn" href="/docs/">Read the docs</a>
+      <a class="btn" href="https://github.com/hangarbay/chunk">Star on GitHub</a>
+    </div>
+    <div class="chips">
+      <span class="chip">macOS · Linux</span>
+      <span class="chip">Go 1.27+</span>
+      <span class="chip">MIT</span>
+      <span class="chip">Crush · Claude Code</span>
+    </div>
+  </section>
+
+  <section class="section">
+    <figure>
+      <img src="/assets/demo.gif" alt="Crush writing a Hello World program in the left pane while chunk reviews the new file in the right pane">
+      <figcaption>Crush editing on the left, chunk reviewing the resulting diff on the right. The
+      comment saved here is the message that woke the agent.</figcaption>
+    </figure>
+  </section>
+
+  <section class="section">
+    <h2>Why chunk</h2>
+    <p>Review tools assume a human reads the diff alone. chunk assumes someone else is editing it
+    with you, and that someone is usually an agent.</p>
+    <div class="cards">
+      <div class="card">
+        <b>Any diff, live</b>
+        <span>Working tree, staged, two revisions, the last commit, or a patch from stdin. The review
+        re-reads its own source, so a diff your agent just generated appears without a keystroke.</span>
+      </div>
+      <div class="card">
+        <b>Comments that survive</b>
+        <span>Notes persist in <code>~/.chunk/chunk.db</code> keyed by repository and diff, and reload
+        on the next launch. Threads, replies, and marks stay on the lines they describe.</span>
+      </div>
+      <div class="card">
+        <b>The agent is a reviewer too</b>
+        <span><code>chunk mcp</code> exposes one MCP tool per review operation. Save a comment and the
+        bridge wakes the agent with the file, line range, and note id.</span>
+      </div>
+      <div class="card">
+        <b>No daemon, no server</b>
+        <span>Each open review serves its own private HTTP API on a <code>0600</code> unix socket, and
+        one per-user SQLite file holds cross-process state.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Install in one line</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">brew</span> tap hangarbay/homebrew.repo https://github.com/hangarbay/homebrew.repo.git
+<span class="cmd">brew</span> install hangarbay/homebrew.repo/chunk</pre></div>
+    <p>On Fedora and friends there is an RPM repo; Go users can install the module directly.
+    <a href="/docs/install/">All install options →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>Documentation</h2>
+    <div class="cards">
+      <a class="card" href="/docs/guides/review/">
+        <b>Reviewing a diff</b>
+        <span>Open a review, select a range, comment, thread, reply.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/guides/agents/">
+        <b>Working with agents</b>
+        <span>Pairing, wakes, writer slots, and disconnects.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/reference/cli/">
+        <b>CLI reference</b>
+        <span>Every command, flag, and environment variable.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="/docs/reference/architecture/">
+        <b>Architecture</b>
+        <span>Store schema, sockets, epochs, and the no-daemon design.</span>
+        <span class="arrow">→</span>
+      </a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>chunk · MIT © Rudresh Amin</span>
+    <span class="right">
+      <a href="/docs/">docs</a>
+      <a href="https://github.com/hangarbay/chunk">source</a>
+      <a href="https://github.com/hangarbay/chunk/releases">releases</a>
+      <a href="https://github.com/hangarbay/homebrew.repo">homebrew tap</a>
+      <a href="https://hangarbay.github.io/rpm.repo/">rpm repo</a>
+    </span>
+  </div>
+</footer>
+<script src="/assets/docs.js"></script>
+</body>
+</html>

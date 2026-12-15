@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI reference · chunk docs</title>
+<meta name="description" content="Every chunk command and flag: diff, show, mcp, session, plus environment variables.">
+<link rel="icon" type="image/svg+xml" href="/assets/chunk.svg">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><img src="/assets/chunk.svg" alt="chunk"></a>
+    <span class="tag">docs</span>
+    <div class="search">
+      <input type="search" placeholder="search docs" aria-label="Search docs">
+      <div class="results" role="listbox"></div>
+    </div>
+    <nav class="topnav">
+      <a href="/docs/" class="active">docs</a>
+      <a href="/">home</a>
+      <a class="btn small" href="https://github.com/hangarbay/chunk">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">getting started</div>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install/">Install</a>
+      <div class="group">guides</div>
+      <a href="/docs/guides/review/">Reviewing a diff</a>
+      <a href="/docs/guides/agents/">Working with agents</a>
+      <div class="group">reference</div>
+      <a class="active" href="/docs/reference/cli/">CLI reference</a>
+      <a href="/docs/reference/architecture/">Architecture</a>
+      <a href="/docs/troubleshooting/">Troubleshooting</a>
+      <div class="group">project</div>
+      <a href="/docs/contributing/">Contributing</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk">GitHub ↗</a>
+      <a class="ext" href="https://github.com/hangarbay/chunk/releases">Releases ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="/docs/">docs</a> / reference / cli</div>
+    <h1>CLI reference</h1>
+    <p class="lead">One binary, four surfaces: the interactive review, the diff selectors, the MCP
+    bridge, and session control.</p>
+
+    <div class="code" data-lang="text"><span class="lang">usage</span><button class="copy">copy</button><pre>chunk [diff|show] [revision...] [-- &lt;pathspec...&gt;] [--staged] [--nested] [--static] [--no-diff]
+chunk [--static] [--no-diff] [--staged|--unstaged] [--nested] [--paths path,...] [--patch]
+chunk mcp [--session id] [--repo path] [--author name] [--store path] [--log path]
+chunk session [list|connect|disconnect] [--json] [bridge-id]</pre></div>
+
+    <h2 id="review">Review</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>form</th><th>reviewed source</th></tr>
+        <tr><td><code>chunk</code></td><td>working-tree changes</td></tr>
+        <tr><td><code>chunk diff --staged</code></td><td>index against HEAD</td></tr>
+        <tr><td><code>chunk diff A B</code></td><td>two revisions</td></tr>
+        <tr><td><code>chunk show [rev]</code></td><td>a commit, <code>HEAD</code> by default</td></tr>
+        <tr><td><code>chunk --patch</code></td><td>a unified patch from stdin</td></tr>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <tr><th>flag</th><th>effect</th></tr>
+        <tr><td><code>--staged</code>, <code>--unstaged</code></td><td>pick the index or the working tree explicitly</td></tr>
+        <tr><td><code>--nested</code></td><td>aggregate repositories nested inside the loaded ones</td></tr>
+        <tr><td><code>--paths a,b</code></td><td>restrict the review to a comma-separated path list</td></tr>
+        <tr><td><code>--static</code></td><td>print the patch and exit, no TUI</td></tr>
+        <tr><td><code>--no-diff</code></td><td>list changed files without hunks</td></tr>
+        <tr><td><code>--version</code></td><td>print the build version</td></tr>
+        <tr><td><code>--help</code></td><td>usage and flag summary</td></tr>
+      </table>
+    </div>
+    <p>A pathspec follows <code>--</code> and is passed straight through to git.</p>
+
+    <h2 id="mcp">chunk mcp</h2>
+    <p>Runs the MCP bridge on stdio. It registers in the store on startup, heartbeats every 2s, and
+    binds a live review when its directory matches or a bind request arrives.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>flag</th><th>effect</th></tr>
+        <tr><td><code>--session &lt;id&gt;</code></td><td>pin an explicit session id instead of matching by directory</td></tr>
+        <tr><td><code>--repo &lt;path&gt;</code></td><td>match this repository root instead of the working directory</td></tr>
+        <tr><td><code>--author &lt;name&gt;</code></td><td>author identity for agent notes and the self-wake filter</td></tr>
+        <tr><td><code>--harness &lt;name&gt;</code></td><td>override the harness name reported in the handshake</td></tr>
+        <tr><td><code>--store &lt;path&gt;</code></td><td>use a different session store</td></tr>
+        <tr><td><code>--log &lt;path&gt;</code></td><td>use a different bridge log file</td></tr>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <tr><th>environment</th><th>effect</th></tr>
+        <tr><td><code>CHUNK_HARNESS</code></td><td>same as <code>--harness</code></td></tr>
+        <tr><td><code>CHUNK_ANNOUNCE</code></td><td>log one line per bind (repo, session, role, epoch)</td></tr>
+      </table>
+    </div>
+
+    <h2 id="session">chunk session</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">chunk</span> session list                     <span class="cmt"># human table</span>
+<span class="cmd">chunk</span> session list <span class="flag">--json</span>              <span class="cmt"># versioned machine output</span>
+<span class="cmd">chunk</span> session connect <span class="arg">&lt;bridge-id&gt;</span>      <span class="cmt"># bind that bridge to this directory's session</span>
+<span class="cmd">chunk</span> session disconnect <span class="arg">&lt;bridge-id&gt;</span>   <span class="cmt"># sever it until an explicit connect</span>
+<span class="cmd">chunk</span> session disconnect <span class="flag">--all</span>         <span class="cmt"># release everything bound here</span></pre></div>
+    <p>Example output:</p>
+    <div class="code" data-lang="text"><span class="lang">text</span><button class="copy">copy</button><pre>sessions (1 live):
+  e2c4ecaa  ~/work/repo  epoch 0  writer pid 97990
+mcp bridges (2 live):
+  pid 97990  ~/work/repo    author agent   connected to session e2c4ecaa
+  pid 98102  ~/elsewhere    author claude  waiting</pre></div>
+    <p><code>--json</code> emits an object with a <code>version</code> field, a
+    <code>sessions</code> array, and a <code>bridges</code> array, so scripts can pin the shape.</p>
+
+    <h2 id="exit">Exit status</h2>
+    <p><code>chunk</code> exits non-zero when the source cannot be read (not a git repository, bad
+    revision, empty patch) and zero otherwise. <code>--static</code> writes the patch to stdout and
+    never takes the alternate screen.</p>
+
+    <div class="pager">
+      <a class="prev" href="/docs/guides/agents/"><span class="dir">previous</span>Working with agents</a>
+      <a class="next" href="/docs/reference/architecture/"><span class="dir">next</span>Architecture</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#review">Review</a>
+      <a href="#mcp">chunk mcp</a>
+      <a href="#session">chunk session</a>
+      <a href="#exit">Exit status</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>chunk · MIT © Rudresh Amin</span>
+    <span class="right">
+      <a href="/">home</a>
+      <a href="https://github.com/hangarbay/chunk">source</a>
+      <a href="https://github.com/hangarbay/chunk/releases">releases</a>
+    </span>
+  </div>
+</footer>
+<script src="/assets/docs.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-.PHONY: run test integTest validate vet release publish snapshot
+.PHONY: run test integTest validate vet release publish snapshot site site-build
 
 run:
 	go run ./cmd/chunk
@@ -34,3 +34,12 @@ publish: release
 
 snapshot:
 	goreleaser release --snapshot --clean
+
+site-build:
+	rm -rf _site
+	mkdir -p _site
+	cp -R site/. _site/
+	cp assets/chunk.svg assets/demo.gif _site/assets/
+
+site: site-build
+	python3 -m http.server 8080 --directory _site
