@@ -99,11 +99,11 @@
       </table>
     </div>
 
-    <h2 id="refresh">Auto-refresh and reloads</h2>
-    <p>While a review is open, chunk polls its source and applies a reload only when the patch
-    bytes changed, so a diff your agent just generated appears on its own. Reloads are deferred
-    while the composer, a thread, a picker, or a motion owns the screen. <code>r</code> forces one
-    immediately.</p>
+    <h2 id="refresh">Refreshing and reloads</h2>
+    <p>While a review is open, chunk never reloads its source on its own, so the diff never
+    moves underneath you. When the working tree changes, press <code>r</code> to re-read the source,
+    or let a connected agent bridge call <code>reload_session</code>. A reload keeps notes whose
+    anchors still exist.</p>
     <div class="callout tip">
       <b>Tip</b>
       <p>Each reload bumps the review epoch. Bridges holding an old epoch get <code>StaleEpoch</code>
@@ -111,10 +111,10 @@
     </div>
 
     <h2 id="preferences">Preferences and themes</h2>
-    <p>The <code>/</code> pane holds four things: the theme picker, the motion toggle, and the
-    <code>Auto-pair agent</code> and <code>Auto-refresh</code> switches. Themes come from a curated
-    bubbletint registry (about 22 tints, default <code>catppuccin_mocha</code>), and both toggles
-    default to on. Preferences persist in <code>chunk.db</code>.</p>
+    <p>The <code>/</code> pane holds the theme picker, the motion toggle, and the
+    <code>Auto-pair agent</code> switch. Themes come from a curated bubbletint registry (about 22
+    tints, default <code>catppuccin_mocha</code>), and auto-pairing defaults to on. Preferences
+    persist in <code>chunk.db</code>.</p>
     <p>Motion is limited to two transitions: an unfold on a successful reload, and a wave swept
     across the previous frame when the theme changes. Turning motion off makes the TUI fully
     static.</p>
@@ -133,7 +133,7 @@
       <a href="#threads">Threads and replies</a>
       <a href="#marks">Marks</a>
       <a href="#keys">Keys</a>
-      <a href="#refresh">Auto-refresh and reloads</a>
+      <a href="#refresh">Refreshing and reloads</a>
       <a href="#preferences">Preferences and themes</a>
     </nav>
   </aside>

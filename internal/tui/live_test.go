@@ -18,7 +18,7 @@ import (
 )
 
 // gitRepo builds a real one-commit repository with a dirty working tree, so
-// the source watch reads actual Git output.
+// the source reload reads actual Git output.
 func gitRepo(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "cklive")
@@ -59,7 +59,6 @@ func liveSession(t *testing.T, st *store.Store, repo string) (*inlineLoop, *sess
 	model.store = st
 	model.sessionRepo = repo
 	model.autoConnect = true
-	model.autoRefresh = true
 	model.liveEvery = time.Millisecond
 	row := store.SessionRow{ID: uuid.NewString(), RepoRoot: repo, SessionPath: repo,
 		PID: os.Getpid(), Socket: socket, Build: session.Build, State: store.StateActive,
@@ -168,9 +167,10 @@ func bridgeIDFor(t *testing.T, st *store.Store, cwd string) string {
 	return ""
 }
 
-// TestLiveAutoRefreshPicksUpWorkingTreeEdit proves the source watch against a
-// real repository: an edit made outside chunk reaches the review unasked.
-func TestLiveAutoRefreshPicksUpWorkingTreeEdit(t *testing.T) {
+// TestLiveManualRefreshPicksUpWorkingTreeEdit proves a working-tree edit waits
+// for the user: the pairing heartbeat never reads the source on its own, and
+// an explicit refresh installs the new changeset and bumps the session epoch.
+func TestLiveManualRefreshPicksUpWorkingTreeEdit(t *testing.T) {
 	dir := gitRepo(t)
 	st, err := store.Open(filepath.Join(dir, "chunk.db"), store.Options{})
 	if err != nil {
@@ -184,35 +184,28 @@ func TestLiveAutoRefreshPicksUpWorkingTreeEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		seen := false
-		loop.Read(func(m *reviewModel) {
-			seen = strings.Contains(m.patch, "func main()")
-		})
-		if seen {
-			break
-		}
-		// drive one heartbeat, as the live loop would
+	for attempt := 0; attempt < 3; attempt++ {
 		loop.Write(func(m *reviewModel) {
-			updated, cmd := m.Update(liveTickMsg{})
+			updated, _ := m.Update(liveTickMsg{})
 			*m = updated.(reviewModel)
-			if cmd == nil {
-				return
-			}
-			if message, ok := cmd().(liveReadMsg); ok {
-				updated, _ = m.Update(message)
-				*m = updated.(reviewModel)
-			}
 		})
-		time.Sleep(10 * time.Millisecond)
 	}
 	loop.Read(func(m *reviewModel) {
+		if strings.Contains(m.patch, "func main()") {
+			t.Fatalf("the working-tree edit reached the review without a refresh: %q", m.patch)
+		}
+		if m.epoch != 0 {
+			t.Fatalf("the heartbeat bumped the review epoch to %d", m.epoch)
+		}
+	})
+
+	loop.Write(func(m *reviewModel) { m.refresh() })
+	loop.Read(func(m *reviewModel) {
 		if !strings.Contains(m.patch, "func main()") {
-			t.Fatalf("the working-tree edit never reached the review: %q", m.patch)
+			t.Fatalf("the working-tree edit never reached the review after refresh: %q", m.patch)
 		}
 		if m.epoch < 1 {
-			t.Fatalf("auto reload did not bump the review epoch: %d", m.epoch)
+			t.Fatalf("manual refresh did not bump the review epoch: %d", m.epoch)
 		}
 	})
 	if epoch := service.CurrentEpoch(); epoch < 1 {

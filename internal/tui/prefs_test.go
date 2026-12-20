@@ -45,15 +45,14 @@ func TestPreferencesPersistOnToggle(t *testing.T) {
 	}
 }
 
-func TestAutoPassesDefaultOnAndPersistOff(t *testing.T) {
+func TestAutoPairDefaultsOnAndPersistsOff(t *testing.T) {
 	st := openPrefStore(t)
 	m := newReviewModel([]byte("diff"), false)
 	m.attachStore(st)
-	// a live review pairs and refreshes without being told to
-	m.autoConnect, m.autoRefresh = true, true
+	// a live review pairs without being told to
+	m.autoConnect = true
 
 	m.togglePreference(4)
-	m.togglePreference(5)
 
 	rows, err := st.FetchPreferences(store.ScopeGlobal, "")
 	if err != nil {
@@ -63,17 +62,20 @@ func TestAutoPassesDefaultOnAndPersistOff(t *testing.T) {
 	for _, r := range rows {
 		got[r.Key] = r.Value
 	}
-	if got[prefAutoConnect] != "false" || got[prefAutoRefresh] != "false" {
-		t.Fatalf("auto passes not persisted: %+v", got)
+	if got[prefAutoConnect] != "false" {
+		t.Fatalf("auto-pairing refusal not persisted: %+v", got)
+	}
+	if _, stored := got["auto_refresh"]; stored {
+		t.Fatalf("auto-refresh preference must not exist: %+v", got)
 	}
 	// the next launch restores the user's refusal
 	second := newReviewModel([]byte("diff"), false)
 	second.attachStore(st)
-	if second.autoConnect || second.autoRefresh {
-		t.Fatalf("saved refusal not restored: connect=%v refresh=%v", second.autoConnect, second.autoRefresh)
+	if second.autoConnect {
+		t.Fatalf("saved refusal not restored: connect=%v", second.autoConnect)
 	}
 	if second.Init() != nil {
-		t.Fatal("a model that refuses both passes must not schedule the heartbeat")
+		t.Fatal("a model that refuses pairing must not schedule the heartbeat")
 	}
 }
 

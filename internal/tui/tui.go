@@ -75,12 +75,8 @@ type reviewModel struct {
 	unblockBridge       func(pid int)
 	sessionRepo         string
 	autoConnect         bool
-	autoRefresh         bool
 	disconnected        map[int]bool
 	pairTries           map[string]int
-	watchBusy           bool
-	watchToken          int
-	watchErr            string
 	liveEvery           time.Duration
 	eventLog            func(format string, args ...any)
 	epochSync           func(epoch int)
@@ -276,8 +272,6 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case liveTickMsg:
 		return m, m.updateLiveTick()
-	case liveReadMsg:
-		return m, m.updateLiveRead(message)
 	case motionFrameMsg:
 		return m.updateMotion(message)
 	case tea.KeyMsg:
@@ -331,7 +325,7 @@ func (m reviewModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			case "up", "k":
 				m.preferenceSelection = max(0, m.preferenceSelection-1)
 			case "down", "j":
-				m.preferenceSelection = min(5, m.preferenceSelection+1)
+				m.preferenceSelection = min(4, m.preferenceSelection+1)
 			case "enter", " ":
 				m.togglePreference(m.preferenceSelection)
 			}
@@ -801,9 +795,6 @@ func (m *reviewModel) refresh() {
 		m.notice = fmt.Sprintf("Refresh failed: %v", err)
 		return
 	}
-	// An explicit reload makes any in-flight automatic source read obsolete.
-	m.watchToken++
-	m.watchErr = ""
 	m.applyPatch(patch)
 }
 
@@ -983,13 +974,6 @@ func (m *reviewModel) togglePreference(index int) {
 	case 4:
 		m.autoConnect = !m.autoConnect
 		m.savePref(prefAutoConnect, strconv.FormatBool(m.autoConnect))
-	case 5:
-		m.autoRefresh = !m.autoRefresh
-		if !m.autoRefresh {
-			m.watchBusy = false
-			m.watchErr = ""
-		}
-		m.savePref(prefAutoRefresh, strconv.FormatBool(m.autoRefresh))
 	}
 }
 
@@ -1522,7 +1506,6 @@ func (m reviewModel) preferencesView() string {
 	}
 	motionValue := onOffLabel(m.motionOn)
 	pairValue := onOffLabel(m.autoConnect)
-	reloadValue := onOffLabel(m.autoRefresh)
 	themeValue := m.theme
 	if m.preview != "" {
 		themeValue = m.preview
@@ -1533,7 +1516,6 @@ func (m reviewModel) preferencesView() string {
 		fmt.Sprintf("%s Theme              [%s]", preferenceMarker(m.preferenceSelection == 2), themeValue),
 		fmt.Sprintf("%s Motion effects   [%s]", preferenceMarker(m.preferenceSelection == 3), motionValue),
 		fmt.Sprintf("%s Auto-pair agent  [%s]", preferenceMarker(m.preferenceSelection == 4), pairValue),
-		fmt.Sprintf("%s Auto-refresh     [%s]", preferenceMarker(m.preferenceSelection == 5), reloadValue),
 	}
 	rows := make([]string, 0, len(entries)+2)
 	rows = append(rows, header)
@@ -1579,10 +1561,9 @@ func Start(patch []byte, noDiff bool, reload func() ([]byte, error), target Revi
 	model.reload = reload
 	model.reloadFor = target.ReloadFor
 	model.motionOn = true
-	// Live reviews pair and refresh on their own unless the user stored the
-	// opposite preference; attachStore applies any saved choice.
+	// Live reviews pair with a waiting agent on their own unless the user
+	// stored the opposite preference; attachStore applies any saved choice.
 	model.autoConnect = true
-	model.autoRefresh = true
 	model.sessionRepo = target.RepoRoot
 	var st *store.Store
 	if opened, err := store.Open("", store.Options{}); err == nil {

@@ -99,8 +99,8 @@
       <li>The bridge pushes a wake to the agent naming the file, line range, and note id.</li>
       <li>The agent reads the review, edits the code, and replies in the same thread.</li>
     </ol>
-    <p>The review also re-reads its own source while it is open, so a diff the agent generates
-    appears without a keystroke; <code>r</code> reloads immediately.</p>
+    <p>The review never re-reads its source on its own; press <code>r</code> to pick up a diff the
+    agent just generated, or let the bridge call <code>reload_session</code>.</p>
 
     <h2 id="where-to-go-next">Where to go next</h2>
     <ul>

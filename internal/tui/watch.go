@@ -8,30 +8,24 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// liveInterval is the fixed cadence of the unattended passes: pairing a
-// waiting bridge in the reviewed repository and polling the review source. It
-// matches the bridge heartbeat so a bind request lands within one beat.
+// liveInterval is the fixed cadence of the unattended pairing pass that
+// connects a waiting bridge in the reviewed repository. It matches the bridge
+// heartbeat so a bind request lands within one beat.
 const liveInterval = 2 * time.Second
 
 // maxPairAttempts bounds how many consecutive bind requests one unchanged
 // bridge presence row may collect before this review leaves it alone.
 const maxPairAttempts = 3
 
-// liveTickMsg is the unattended heartbeat: it runs the pairing pass and, when
-// the source is watchable, schedules the off-loop read.
+// liveTickMsg is the unattended heartbeat: it runs the bridge pairing pass.
+// Review content itself never reloads on a timer, only when the user refreshes
+// or a bridge reloads the session.
 type liveTickMsg struct{}
 
-// liveReadMsg carries a source read performed outside the user-input loop.
-type liveReadMsg struct {
-	token int
-	patch []byte
-	err   error
-}
-
-// liveTickCmd arms the heartbeat. Models built without a live session never
-// schedule it, so rendered views stay deterministic in tests.
+// liveTickCmd arms the pairing heartbeat. Models built without a live session
+// never schedule it, so rendered views stay deterministic in tests.
 func (m reviewModel) liveTickCmd() tea.Cmd {
-	if !m.autoConnect && !m.autoRefresh {
+	if !m.autoConnect {
 		return nil
 	}
 	every := m.liveEvery
@@ -51,57 +45,7 @@ func (m *reviewModel) updateLiveTick() tea.Cmd {
 			m.tryAutoPair(bridges)
 		}
 	}
-	if !m.watchReadDue() {
-		return m.liveTickCmd()
-	}
-	m.watchBusy = true
-	m.watchToken++
-	token, load := m.watchToken, m.reload
-	return func() tea.Msg {
-		patch, err := load()
-		return liveReadMsg{token: token, patch: patch, err: err}
-	}
-}
-
-func (m *reviewModel) updateLiveRead(message liveReadMsg) tea.Cmd {
-	m.watchBusy = false
-	if message.token == m.watchToken {
-		if message.err != nil {
-			m.reportWatchFailure(message.err)
-		} else {
-			m.watchErr = ""
-			if string(message.patch) != m.patch && !m.deferAutoReload() {
-				m.applyPatch(message.patch)
-				m.startMotion(motionTriggerReloadApplied)
-			}
-		}
-	}
 	return m.liveTickCmd()
-}
-
-// watchReadDue reports whether this beat should read the review source: only
-// a live reloadable source, and never a second read while one is in flight.
-func (m reviewModel) watchReadDue() bool {
-	return m.autoRefresh && m.reload != nil && !m.watchBusy && !m.deferAutoReload()
-}
-
-// reportWatchFailure surfaces a polling failure once per distinct reason, so a
-// source that stays broken does not blink at the user every interval.
-func (m *reviewModel) reportWatchFailure(err error) {
-	reason := err.Error()
-	if reason == m.watchErr {
-		return
-	}
-	m.watchErr = reason
-	m.notice = "Auto-refresh failed: " + reason
-}
-
-// deferAutoReload reports whether user interaction owns the screen, in which
-// case an automatic reload waits for a later beat instead of moving the rows
-// underneath the user.
-func (m reviewModel) deferAutoReload() bool {
-	return m.composerActive || m.threadActionsActive || m.showPrefs || m.showThemePicker ||
-		m.connectAgent || m.selectionActive || m.motion != nil
 }
 
 // tryAutoPair pairs this review with the newest waiting bridge whose working

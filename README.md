@@ -143,9 +143,9 @@ chunk --static            # print the patch, no TUI
 In the review: scroll with arrows/j/k, click or drag to select lines, press
 `c` to comment, `r` to refresh, `/` for preferences, `q` to quit. Comments
 persist in `~/.chunk/chunk.db` keyed by repository + diff and reload on the
-next launch. The review also re-reads its own source while it is open, so a
-diff your agent just generated appears on its own; `r` stays available for an
-immediate reload.
+next launch. The review never re-reads its own source while it is open; press
+`r` to pick up a diff your agent just generated (or let a connected bridge
+call `reload_session`).
 
 ## Connect an agent (MCP)
 
@@ -198,8 +198,10 @@ If nothing pairs (the agent runs in a different directory, or two reviews
 share one repository), press `a`: the picker lists every live `chunk mcp`
 bridge with its author, working directory, pid, and heartbeat age. Selecting
 one sends a bind request that the bridge picks up within a couple of seconds
-and connects to this review regardless of directories. `Auto-pair agent` and
-`Auto-refresh` in the preferences pane (`/`) turn either pass off.
+and connects to this review regardless of directories. `Auto-pair agent` in
+the preferences pane (`/`) turns the automatic pass off. A review never
+reloads its diff on its own: when the working tree changes, press `r` to
+refresh it (or let a connected bridge reload the session).
 
 ### Bridge lifecycle
 

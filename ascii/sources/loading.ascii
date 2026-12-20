@@ -58,12 +58,12 @@ feature LoadReviewSources
   MUST distinguish missing input, invalid patch, unsupported source, invalid revision, binary input, oversized input, malformed provider output, and source execution failure.
   MUST bound subprocess output and duration and support cancellation of active source reads.
   MUST NOT mutate the working tree when loading or refreshing a review.
-  MUST support watch refresh for local review sources.
-  MUST implement local watch refresh by re-reading the source at the bounded interval runtime.sessions TuiSessionLifecycle fixes, not by filesystem event subscriptions.
-  MUST coalesce filesystem event bursts, cancel obsolete reads, and prevent stale results from replacing newer review state.
+  MUST support explicit refresh for local review sources, requested by the user or an agent bridge.
+  MUST implement local refresh by re-reading the source on that explicit request, never by filesystem event subscriptions or background polling.
+  MUST cancel obsolete reads and prevent stale results from replacing newer review state.
   MUST preserve selection, scroll position, notes, highlights, layout, and launch preferences across successful reloads when their anchors remain compatible.
   MUST mark refresh-in-progress, stale, failed, and unavailable states distinctly.
-  MUST NOT start a watcher for static or redirected output.
+  MUST NOT start a source watcher for any review, static or redirected output included.
   MUST NOT perform network fetches as part of local status refresh.
   MUST preserve a usable prior review if a refresh fails and report the refresh error.
 
@@ -116,5 +116,5 @@ feature LoadReviewSources
   open questions
     Define source-specific limits for binary, symlink, submodule, oversized, and inaccessible files, plus GitHub pagination/rate-limit handling.
     Define symlink, binary, huge-file, submodule, and permission-denied behavior.
-    Define error recovery when a watch refresh fails repeatedly: whether chunk backs off, retries at a wider interval, or stops polling and asks for an explicit reload.
+    Define how repeated explicit refresh failures are reported: whether chunk accumulates the reasons or replaces the last one in the footer.
     Nested discovery is explicit via `--nested`, includes grandchild repositories within the six-level depth cap, and orders aggregates containing-repository first, then dependencies sorted by path.

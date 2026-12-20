@@ -22,14 +22,6 @@ func watchStore(t *testing.T) *store.Store {
 	return st
 }
 
-// step runs one message through the live model, as the Bubble Tea loop would.
-func step(t *testing.T, m *reviewModel, message tea.Msg) *reviewModel {
-	t.Helper()
-	updated, _ := m.Update(message)
-	next := updated.(reviewModel)
-	return &next
-}
-
 // beat runs one heartbeat and returns the scheduled follow-up command.
 func beat(t *testing.T, m *reviewModel) (*reviewModel, tea.Cmd) {
 	t.Helper()
@@ -53,15 +45,6 @@ func pairingModel(st *store.Store) *reviewModel {
 	m.sessionID = "sess-1"
 	m.sessionRepo = "/repo"
 	m.autoConnect = true
-	return &m
-}
-
-// watchingModel is a live review with the reload pass on and no store, so only
-// the source watch is exercised.
-func watchingModel() *reviewModel {
-	m := newReviewModel([]byte(notePatch), false)
-	m.autoRefresh = true
-	m.liveEvery = time.Millisecond
 	return &m
 }
 
@@ -202,23 +185,36 @@ func TestPairingDisabledLeavesBridgeWaiting(t *testing.T) {
 	}
 }
 
-func TestAutoRefreshAppliesChangedSource(t *testing.T) {
-	model := watchingModel()
+func TestHeartbeatNeverReloadsTheSource(t *testing.T) {
+	base := newReviewModel([]byte(notePatch), false)
+	base.autoConnect = true
+	reads := 0
+	base.reload = func() ([]byte, error) {
+		reads++
+		return []byte(notePatch + "extra\n"), nil
+	}
+
+	model, cmd := beat(t, &base)
+	if cmd == nil {
+		t.Fatal("the pairing heartbeat must stay scheduled")
+	}
+	if reads != 0 || model.epoch != 0 {
+		t.Fatalf("heartbeat read the source on its own: reads=%d epoch=%d", reads, model.epoch)
+	}
+	if model.patch != notePatch {
+		t.Fatalf("heartbeat changed the review: %q", model.patch)
+	}
+}
+
+func TestManualRefreshAppliesChangedSource(t *testing.T) {
+	model := newReviewModel([]byte(notePatch), false)
 	var synced []int
 	model.epochSync = func(epoch int) { synced = append(synced, epoch) }
 	var events []session.Event
 	model.eventSink = func(event session.Event) { events = append(events, event) }
 	model.reload = func() ([]byte, error) { return []byte(notePatch + "extra\n"), nil }
 
-	model, cmd := beat(t, model)
-	if cmd == nil {
-		t.Fatal("a reloadable source must schedule a read")
-	}
-	message, ok := cmd().(liveReadMsg)
-	if !ok {
-		t.Fatalf("the heartbeat scheduled %T, want a source read", message)
-	}
-	model = step(t, model, message)
+	model.refresh()
 
 	if len(model.lines) == 0 || model.lines[len(model.lines)-1] != "extra" {
 		t.Fatalf("changed source not applied: %v", model.lines)
@@ -234,86 +230,9 @@ func TestAutoRefreshAppliesChangedSource(t *testing.T) {
 	}
 }
 
-func TestAutoRefreshIgnoresUnchangedSource(t *testing.T) {
-	model := watchingModel()
-	model.reload = func() ([]byte, error) { return []byte(notePatch), nil }
-
-	model, cmd := beat(t, model)
-	model = step(t, model, cmd())
-	if model.epoch != 0 {
-		t.Fatalf("unchanged source bumped the epoch to %d", model.epoch)
-	}
-	if len(model.lines) == 0 || model.lines[len(model.lines)-1] == "extra" {
-		t.Fatalf("unchanged source changed the review: %v", model.lines)
-	}
-}
-
-func TestAutoRefreshDeferredWhileComposing(t *testing.T) {
-	model := watchingModel()
-	model.composerActive = true
-	model.noteDraft = "half a thought"
-	model.reload = func() ([]byte, error) { return []byte(notePatch + "extra\n"), nil }
-
-	model, cmd := beat(t, model)
-	if cmd == nil {
-		t.Fatal("the heartbeat must keep running while a reload is deferred")
-	}
-	if _, isRead := cmd().(liveReadMsg); isRead {
-		t.Fatal("a source read started while the user was composing")
-	}
-	if model.noteDraft != "half a thought" || model.epoch != 0 {
-		t.Fatalf("deferred reload disturbed the review: draft=%q epoch=%d", model.noteDraft, model.epoch)
-	}
-}
-
-func TestAutoRefreshDiscardsReadSupersededByExplicitReload(t *testing.T) {
-	model := watchingModel()
-	round := 0
-	model.reload = func() ([]byte, error) {
-		round++
-		if round == 1 {
-			return []byte(notePatch), nil
-		}
-		return []byte(notePatch + "explicit\n"), nil
-	}
-
-	model, cmd := beat(t, model)
-	stale, ok := cmd().(liveReadMsg)
-	if !ok {
-		t.Fatalf("the heartbeat scheduled %T, want a source read", stale)
-	}
-	// an explicit r reload lands while the automatic read is in flight
-	model.refresh()
-	model = step(t, model, stale)
-	if model.lines[len(model.lines)-1] != "explicit" {
-		t.Fatalf("stale read replaced the explicit reload: %v", model.lines)
-	}
-}
-
-func TestAutoRefreshReportsEachFailureReasonOnce(t *testing.T) {
-	model := watchingModel()
-	model.reload = func() ([]byte, error) { return nil, store.ErrBusyTimeout }
-
-	model, cmd := beat(t, model)
-	model = step(t, model, cmd())
-	if model.notice == "" {
-		t.Fatal("the first failure was not reported")
-	}
-	// the notice is consumed by input; the same failure stays quiet afterwards
-	model.notice = ""
-	model, cmd = beat(t, model)
-	model = step(t, model, cmd())
-	if model.notice != "" {
-		t.Fatalf("the same failure was reported again: %q", model.notice)
-	}
-	if model.patch != notePatch || model.epoch != 0 {
-		t.Fatalf("a failed read altered the review: epoch=%d", model.epoch)
-	}
-}
-
-func TestAutoRefreshKeepsCompatibleNotes(t *testing.T) {
+func TestManualRefreshKeepsCompatibleNotes(t *testing.T) {
 	st := watchStore(t)
-	model := watchingModel()
+	model := newReviewModel([]byte(notePatch), false)
 	model.attachNotes(st, "/repo/y", "diff")
 	model.selectionStart, model.selectionEnd, model.selectionActive = 5, 5, true
 	model.noteDraft = "anchored on -old"
@@ -324,17 +243,16 @@ func TestAutoRefreshKeepsCompatibleNotes(t *testing.T) {
 	grown := strings.Replace(notePatch, "+new2\n", "+new2\n+new3\n", 1)
 	model.reload = func() ([]byte, error) { return []byte(grown), nil }
 
-	model, cmd := beat(t, model)
-	model = step(t, model, cmd())
+	model.refresh()
 
 	if len(model.notes) != 1 {
-		t.Fatalf("auto-refresh dropped a compatible note: %+v", model.notes)
+		t.Fatalf("refresh dropped a compatible note: %+v", model.notes)
 	}
 	if model.epoch != 1 {
 		t.Fatalf("epoch = %d, want 1", model.epoch)
 	}
 	if !strings.Contains(model.patch, "+new3") {
-		t.Fatalf("auto-refresh did not install the new content: %q", model.patch)
+		t.Fatalf("refresh did not install the new content: %q", model.patch)
 	}
 }
 
@@ -343,9 +261,9 @@ func TestPlainModelsNeverArmTheHeartbeat(t *testing.T) {
 	if model.Init() != nil {
 		t.Fatal("a model without a live session must not schedule ticks")
 	}
-	model.autoRefresh = true
+	model.autoConnect = true
 	if model.Init() == nil {
-		t.Fatal("a live model with a reloadable source must schedule ticks")
+		t.Fatal("a live model with pairing enabled must schedule ticks")
 	}
 }
 

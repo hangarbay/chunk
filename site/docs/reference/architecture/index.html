@@ -103,14 +103,14 @@
     <code>StaleEpoch</code> instead of writing notes against lines that moved.</p>
 
     <h2 id="pairing">Pairing</h2>
-    <p>Two unattended 2s passes run while a review is open, both toggleable in preferences and
-    enabled only when motion-capable mode starts:</p>
+    <p>One unattended 2s pass runs while a review is open, toggleable in preferences and enabled
+    only when a live session starts:</p>
     <ol>
       <li><b>Pairing pass.</b> Queues a bind request for the newest waiting bridge inside the
       repository.</li>
-      <li><b>Source poll.</b> Applies a reload when the patch bytes changed, deferring while the
-      composer, a thread, a picker, or a motion owns the screen.</li>
     </ol>
+    <p>Review content never reloads on its own: the diff changes only on an explicit <code>r</code>
+    refresh or a bridge's <code>reload_session</code> call.</p>
     <p>Guardrails: a severed bridge is remembered in <code>reviewModel.disconnected</code>, an
     outstanding manual pick blocks auto-pairing, one pending bind request per bridge, and three
     unanswered attempts retire a presence row until it changes.</p>

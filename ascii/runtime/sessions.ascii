@@ -63,11 +63,9 @@ feature TuiSessionLifecycle
   MUST run an automatic pairing pass at a bounded interval while the session is live, its store is attached, and no agent bridge is connected: it MUST consult the runtime.store live bridge rows, select the newest-started bridge waiting with no session bound, whose working directory lies inside the session repository root, and queue one bind request for it, so an agent started in the same repository connects without the user opening the picker.
   MUST NOT auto-pair a bridge this review disconnected or severed, a bridge whose presence already names another session, or any bridge while the connect picker is open or a user-chosen connect request is still outstanding, and MUST NOT queue a second bind request while one for the same bridge is still pending.
   MUST stop auto-pairing one bridge after three consecutive unanswered attempts and resume only when that bridge's presence row changes or disappears, so a bridge the session refuses cannot loop forever.
-  MUST poll a reloadable review source at a bounded interval during a live session, MUST run the source read outside the user-input loop, and MUST apply the reload only when the returned content differs from the loaded changeset, reconciling notes, marks, selection, scroll, and epoch exactly as an explicit refresh does.
-  MUST NOT poll a source that cannot reload, such as a patch read from standard input, and MUST discard an in-flight poll result once any other path has reloaded the review, so a stale read never replaces newer review state.
-  MUST defer an automatic reload while the user is composing a note, focused on a thread, or has the preferences, theme, or connect surface open, and MUST retry on the next interval.
-  MUST report an automatic reload failure at most once per distinct reason and MUST leave the loaded review unchanged when it fails.
-  MUST run both the pairing pass and the source poll on a fixed two-second interval, matching the agent bridge heartbeat, with no configuration knob in this revision.
+  MUST reload the review only from an explicit source: the user's refresh gesture or a session control reload operation, and MUST NOT watch or poll the review source for changes on its own, so the displayed changeset never changes underneath the reader.
+  MUST run any reload, explicit or bridge-triggered, outside the user-input loop and MUST discard an in-flight read once another path has reloaded the review, so a stale read never replaces newer review state.
+  MUST run the pairing pass on a fixed two-second interval, matching the agent bridge heartbeat, with no configuration knob in this revision.
 
   operation OpenSession(record: runtime.store.SessionRow) -> OperationResult
     MUST commit the session row and begin listening before returning success.
@@ -100,11 +98,8 @@ feature TuiSessionLifecycle
   example auto-pair-respects-disconnect
     the user disconnects the bound bridge and its heartbeat keeps beating => the review queues no further bind request for that bridge and stays disconnected until the user names it in the picker.
 
-  example auto-reload-on-agent-edit
-    the agent edits a file in the working tree while the review is open => the next source poll returns different content, the review reloads keeping compatible notes, bumps the epoch, and a bridge still holding the old epoch receives StaleEpoch.
-
-  example auto-reload-deferred-while-composing
-    the working tree changes while the user is typing a comment => the reload is deferred, the composer and its draft stay untouched, and the reload applies on a later interval once the composer closed.
+  example agent-edit-waits-for-manual-refresh
+    the agent edits a file in the working tree while the review is open => the review keeps showing the loaded changeset until the user presses r or a bridge reloads the session, which then keeps compatible notes, bumps the epoch, and a bridge still holding the old epoch receives StaleEpoch.
 
 feature SessionControlApi
   input: Text containing a selector and one request frame naming an operation and its arguments
