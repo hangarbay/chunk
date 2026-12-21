@@ -34,6 +34,7 @@ feature LoadReviewSources
   MUST load Git working-tree changes, commits/revisions, stashes, and commit ranges.
   MUST discover a repository rooted at the invocation directory and show that repository's Git diff when the directory is within one repository.
   MUST discover immediate child directories containing repositories when the invocation directory is not itself within a repository.
+  MUST apply revision-targeted diff and show requests to each discovered immediate child repository when the invocation directory is not within a repository, propagating the same revisions, pathspecs, and flags and combining non-empty results with `# Repository:` headers in path order.
   MUST load a separate working-tree changeset for each discovered child repository and combine them into one multi-repository workspace review.
   MUST load Git patch content for each changed tracked path and synthesize an added-file diff for untracked text files, including untracked files in the invocation directory root as well as descendants.
   MUST preserve unified patch lines, hunk boundaries, old/new line numbers, and addition/deletion/context kinds in the review model.
@@ -103,6 +104,9 @@ feature LoadReviewSources
 
   example invocation-at-parent
     current directory is /work and immediate children service-a and service-b are repositories => show one aggregate review with repository-qualified changes from both.
+
+  example revision-invocation-at-parent
+    current directory is /work with child repositories service-a and service-b => `chunk diff HEAD^ --static` runs the same revision comparison in each child and emits `# Repository: service-a` and `# Repository: service-b` sections for the repositories that changed.
 
   example invocation-with-nested-repository
     /work/service contains a nested repository /work/service/vendor/plugin => discover /work/service only by default; run Chunk with `--nested` to also load plugin's changeset in the same aggregate.

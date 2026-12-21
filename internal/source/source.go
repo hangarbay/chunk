@@ -36,17 +36,39 @@ func LoadWorkspace(cwd string, options Options) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(repos) <= 1 {
-		if len(repos) == 0 {
-			return nil, nil
-		}
-		return gitDiff(repos[0], options.Staged, options.Unstaged, options.Paths)
+	return aggregate(cwd, repos, func(root string) ([]byte, error) {
+		return gitDiff(root, options.Staged, options.Unstaged, options.Paths)
+	})
+}
+
+// ReviewWorkspace returns the aggregated diff or show patch for the
+// repositories discovered from cwd: the enclosing repository when inside
+// one, otherwise each immediate child repository.
+func ReviewWorkspace(cwd string, request Request) ([]byte, error) {
+	repos, err := discoverRepositories(cwd, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(repos) == 0 {
+		return nil, ErrNoRepository
+	}
+	return aggregate(cwd, repos, func(root string) ([]byte, error) {
+		return ReviewPatch(root, request)
+	})
+}
+
+func aggregate(cwd string, repos []string, load func(root string) ([]byte, error)) ([]byte, error) {
+	if len(repos) == 0 {
+		return nil, nil
+	}
+	if len(repos) == 1 {
+		return load(repos[0])
 	}
 	var output bytes.Buffer
 	for _, root := range repos {
-		patch, diffErr := gitDiff(root, options.Staged, options.Unstaged, options.Paths)
-		if diffErr != nil {
-			return nil, diffErr
+		patch, err := load(root)
+		if err != nil {
+			return nil, err
 		}
 		if len(patch) == 0 {
 			continue
@@ -69,7 +91,7 @@ func discoverRepositories(cwd string, nested bool) ([]string, error) {
 		}
 		return append([]string{repo}, nestedRepositories(repo, 0)...), nil
 	}
-	if !errors.Is(err, errNoRepository) {
+	if !errors.Is(err, ErrNoRepository) {
 		return nil, err
 	}
 	entries, err := os.ReadDir(cwd)
@@ -139,7 +161,9 @@ func repositoryLabel(cwd, root string) string {
 	return filepath.Base(root)
 }
 
-var errNoRepository = errors.New("no Git repository")
+// ErrNoRepository reports that no Git repository encloses the requested path
+// and no immediate child repository was discovered.
+var ErrNoRepository = errors.New("no Git repository")
 
 // ReviewPatch loads the patch for a diff or show request within repo.
 func ReviewPatch(repo string, request Request) ([]byte, error) {
@@ -180,7 +204,7 @@ func FindRepository(start string) (string, error) {
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return "", errNoRepository
+			return "", ErrNoRepository
 		}
 		current = parent
 	}

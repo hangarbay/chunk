@@ -10,6 +10,7 @@ import (
 	"github.com/hangarbay/chunk/internal/tui"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -123,8 +124,8 @@ func reviewKey(invocation cli.Invocation) string {
 }
 
 // reviewReload rebuilds a git review source for a control-plane reload of a
-// revision-targeted review.
-func reviewReload(repo, defaultVerb string) func(session.ReloadCommand) (func() ([]byte, error), error) {
+// revision-targeted review, re-aggregating discovered repositories from cwd.
+func reviewReload(cwd, defaultVerb string) func(session.ReloadCommand) (func() ([]byte, error), error) {
 	return func(command session.ReloadCommand) (func() ([]byte, error), error) {
 		verb := command.Verb
 		if verb == "" {
@@ -140,7 +141,7 @@ func reviewReload(repo, defaultVerb string) func(session.ReloadCommand) (func() 
 		if request.Command == "show" && len(request.Revisions) == 0 {
 			request.Revisions = []string{"HEAD"}
 		}
-		return func() ([]byte, error) { return source.ReviewPatch(repo, request) }, nil
+		return func() ([]byte, error) { return source.ReviewWorkspace(cwd, request) }, nil
 	}
 }
 
@@ -163,17 +164,16 @@ func runReview(invocation cli.Invocation, stdout io.Writer) error {
 		options := source.Options{Staged: invocation.Staged, Nested: invocation.Nested}
 		load = func() ([]byte, error) { return source.LoadWorkspace(cwd, options) }
 	} else {
-		repo, repoErr := source.FindRepository(cwd)
-		if repoErr != nil {
-			return fmt.Errorf("chunk %s needs a Git repository: %w", invocation.Command, repoErr)
-		}
 		request := source.Request{Command: invocation.Command, Revisions: invocation.Revisions, Pathspecs: invocation.Pathspecs, Staged: invocation.Staged}
-		load = func() ([]byte, error) { return source.ReviewPatch(repo, request) }
-		target = tui.ReviewTarget{RepoRoot: repo, DiffKey: reviewKey(invocation), SessionPath: cwd,
-			ReloadFor: reviewReload(repo, invocation.Command)}
+		load = func() ([]byte, error) { return source.ReviewWorkspace(cwd, request) }
+		target = tui.ReviewTarget{RepoRoot: sessionRoot, DiffKey: reviewKey(invocation), SessionPath: cwd,
+			ReloadFor: reviewReload(cwd, invocation.Command)}
 	}
 	patch, err := load()
 	if err != nil {
+		if errors.Is(err, source.ErrNoRepository) {
+			return fmt.Errorf("chunk %s needs a Git repository: %w", invocation.Command, err)
+		}
 		return err
 	}
 	if invocation.Static {

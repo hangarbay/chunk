@@ -28,7 +28,8 @@ feature CommandLine
   MUST provide an off-by-default `--nested` option; when enabled, working-tree loads MUST also discover repositories nested inside each loaded repository, subject to the traversal bounds declared by sources.loading.
   MUST concatenate per-repository changesets in path order with the containing repository first, prefixing each non-empty changeset with a `# Repository:` header naming the repository relative to the invocation directory (or its basename for the containing repository).
   MUST make `chunk diff` with no revisions behave like the equivalent default working-tree invocation, aggregating discovered repositories when the invocation directory is outside any repository.
-  MUST scope revision-targeted `diff` and `show` loading to the nearest repository enclosing the invocation directory and report a distinct error when no repository is present.
+  MUST make revision-targeted `diff` and `show` loading scope to the nearest repository enclosing the invocation directory, and when the invocation directory is outside any repository apply the same revisions and pathspecs to each immediate child repository, concatenating non-empty results in path order with `# Repository:` headers as for working-tree aggregation.
+  MUST report a distinct error for revision-targeted `diff` and `show` when the invocation directory is inside no repository and has no immediate child repositories.
   MUST return success with empty output when no changes exist, and return non-zero with a diagnostic on standard error for source or rendering failures.
   MUST support explicit patch input from standard input and direct two-file comparison as backend-first source modes.
   MUST support an interactive Git diff command and direct two-file/patch review.
@@ -40,7 +41,7 @@ feature CommandLine
   MUST treat `--` inside review subcommands as the end of revisions and the start of pathspecs, and MUST default `show` to HEAD.
   MUST accept `--static`, `--no-diff`, and `--help` inside review subcommands, and MUST keep the existing flag-only invocation unchanged.
   MUST reject more revisions than a subcommand supports, `--staged` combined with revisions or used with `show`, and unknown options in review subcommands with a non-zero exit and a diagnostic on standard error.
-  MUST require a Git repository for review subcommands and report a distinct diagnostic when the invocation directory is not inside one; invalid revisions MUST surface Git's explanation unchanged.
+  MUST require a Git repository for revision-targeted review subcommands, meaning an enclosing repository or an immediate child repository when invoked at a parent directory, and report a distinct diagnostic when neither exists; invalid revisions MUST surface Git's explanation unchanged.
   MUST support static and versioned JSON status output, browser review, remote pull-request/commit/comparison selection, and Git/Jujutsu/Sapling pager entry points.
   MUST provide versioned machine-readable review/session output and keep raw patch inclusion opt-in.
   MUST make `chunk session list` read the runtime.store and report every live review session with repository root, epoch, and writer pid, plus every live agent bridge from the bridges presence table marked waiting or connected to its session, pruning session rows whose socket refuses connection.

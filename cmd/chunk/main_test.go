@@ -232,6 +232,50 @@ func TestRunDiffWithRevisionStaysSingleRepository(t *testing.T) {
 	}
 }
 
+func TestRunDiffRevisionAggregatesChildRepositories(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	work := t.TempDir()
+	for _, pair := range [][2]string{{"svc-a", "a"}, {"svc-b", "b"}} {
+		dir := filepath.Join(work, pair[0])
+		initGitRepository(t, dir, "main.go", "package base\n")
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package "+pair[1]+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitTestCommand(t, dir, "add", "main.go")
+		gitTestCommand(t, dir, "commit", "-qm", "change")
+	}
+	t.Chdir(work)
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"diff", "HEAD^", "--static"}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout.String()
+	for _, expected := range []string{"# Repository: svc-a", "# Repository: svc-b", "-package base", "+package a", "+package b"} {
+		if !strings.Contains(out, expected) {
+			t.Errorf("revision diff output missing %q: %s", expected, out)
+		}
+	}
+	if strings.Index(out, "# Repository: svc-a") > strings.Index(out, "# Repository: svc-b") {
+		t.Fatalf("revision diff must preserve path order: %s", out)
+	}
+	stdout.Reset()
+	if err := run([]string{"diff", "HEAD^", "--static", "--", "main.go"}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if out = stdout.String(); !strings.Contains(out, "# Repository: svc-b") || !strings.Contains(out, "+package b") {
+		t.Fatalf("revision diff pathspec did not propagate: %s", out)
+	}
+	stdout.Reset()
+	if err := run([]string{"show", "--static"}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if out = stdout.String(); !strings.Contains(out, "# Repository: svc-a") || !strings.Contains(out, "# Repository: svc-b") {
+		t.Fatalf("show did not aggregate child repositories: %s", out)
+	}
+}
+
 func initGitRepository(t *testing.T, dir, file, content string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
