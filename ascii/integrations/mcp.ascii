@@ -20,6 +20,7 @@ feature McpBridgeMode
   architecture
     Agent Host: launches `chunk mcp` and exchanges MCP messages over stdio
     MCP Bridge: the bridge mode of the chunk binary translating tool calls into session control requests
+    MCP Server Library: the generic stdio server plumbing (initialize hooks, channel capability advertisement, client session tracking, exactly-once wake notification delivery, host channel opt-in flag handling) provided by the go.mcp library at github.com/hangarbay/go.mcp and consumed as a module dependency
     Session Store: the runtime.store database consulted for discovery by repository root
     Session TUI: the bound session serving its control API as HTTP over its unix socket
     Agent Host starts MCP Bridge in a separate process
@@ -135,6 +136,7 @@ feature ChannelCommentWake
     Dispatch Ledger: the in-memory record, per client connection, of which note identifiers were already handed to the host
     Wake Adapter: translates one undelivered new note into one notifications/claude/channel payload or one poll entry
     MCP Client: the agent host connection that receives pushes or calls the poll tool
+    Wake Adapter and the per-client Dispatch Ledger ride the go.mcp library's channel delivery; chunk owns the wake filter (author, reply, action) and the poll cursor
     Note Stream delivers events to Wake Adapter
     Wake Adapter consults and advances Dispatch Ledger
     Wake Adapter writes notifications to MCP Client

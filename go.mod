@@ -13,6 +13,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/creack/pty v1.1.24
 	github.com/google/uuid v1.6.0
+	github.com/hangarbay/go.mcp v0.1.0
 	github.com/lrstanley/bubbletint/v2 v2.1.0
 	github.com/mark3labs/mcp-go v0.30.0
 	github.com/muesli/termenv v0.16.0

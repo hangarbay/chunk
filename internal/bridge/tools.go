@@ -1,78 +1,47 @@
 package bridge
 
 import (
-	"github.com/hangarbay/chunk/internal/session"
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
-	"sync"
 
+	"github.com/hangarbay/chunk/internal/session"
+	"github.com/hangarbay/go.mcp/pkg/mcp"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
 )
 
 // Tools adapts one Bridge to the MCP server surface: one tool per
-// SessionControlApi operation plus the wake tools.
+// SessionControlApi operation plus the wake tools. Generic server plumbing
+// and channel delivery come from the go.mcp library.
 type Tools struct {
-	bridge *Bridge
-	mcp    *server.MCPServer
-
-	mu        sync.Mutex
-	clients   map[string]bool
-	delivered map[string]map[string]bool
+	bridge  *Bridge
+	server  *mcp.Server
+	channel *mcp.Channel
 }
 
-// NewTools registers every tool and the claude/channel capability hook.
+// NewTools registers every tool on a channel-capable MCP server.
 func NewTools(b *Bridge) *Tools {
-	t := &Tools{bridge: b, clients: map[string]bool{}, delivered: map[string]map[string]bool{}}
+	t := &Tools{bridge: b}
+	t.server = mcp.NewServer("chunk", session.Build, mcp.WithIdentify(b.NoteHarness))
+	t.channel = t.server.Channel()
 	b.onWake = t.FlushWakes
-	hooks := &server.Hooks{}
-	hooks.AddAfterInitialize(func(_ context.Context, _ any, req *mcpgo.InitializeRequest, res *mcpgo.InitializeResult) {
-		if res.Capabilities.Experimental == nil {
-			res.Capabilities.Experimental = map[string]any{}
-		}
-		res.Capabilities.Experimental["claude/channel"] = map[string]any{}
-		if req != nil {
-			// The MCP client declares who it is: crush, claude-code, ...
-			t.bridge.NoteHarness(req.Params.ClientInfo.Name)
-		}
-	})
-	hooks.AddOnRegisterSession(func(_ context.Context, sess server.ClientSession) {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		t.clients[sess.SessionID()] = true
-		t.delivered[sess.SessionID()] = map[string]bool{}
-	})
-	hooks.AddOnUnregisterSession(func(_ context.Context, sess server.ClientSession) {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		delete(t.clients, sess.SessionID())
-		delete(t.delivered, sess.SessionID())
-	})
-	mcpServer := server.NewMCPServer("chunk", session.Build,
-		server.WithToolCapabilities(false), server.WithHooks(hooks), server.WithRecovery())
-	t.mcp = mcpServer
 	t.register()
 	return t
 }
 
-func (t *Tools) MCP() *server.MCPServer { return t.mcp }
-
 // ServeStdio runs the bridge to completion over standard input/output.
 // Stdout carries protocol traffic only; the bridge logs to its file.
 func (t *Tools) ServeStdio(ctx context.Context) error {
-	stdio := server.NewStdioServer(t.mcp)
-	return stdio.Listen(ctx, os.Stdin, os.Stdout)
+	return t.server.ServeStdio(ctx)
 }
 
 // --- tool registration ---
 
 func (t *Tools) register() {
 	add := func(tool mcpgo.Tool, handler func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)) {
-		t.mcp.AddTool(tool, handler)
+		t.server.AddTool(tool, handler)
 	}
 	add(mcpgo.NewTool("list_sessions", mcpgo.WithDescription("List live chunk sessions for the bridge repository without exposing review content.")), t.listSessions)
 	add(mcpgo.NewTool("bridge_status", mcpgo.WithDescription("Report bind state: session id, role, epoch, and the unbind reason while unbound.")), t.status)
@@ -317,38 +286,24 @@ func wakeInstruction(note session.NoteView) string {
 // not received it yet; failed sends stay undelivered for the next flush.
 func (t *Tools) FlushWakes() {
 	for _, note := range t.bridge.PendingWakes() {
-		t.notifyClientSessions(note)
+		if err := t.channel.Deliver(wakeFor(t.bridge, note)); err != nil {
+			t.bridge.Logf("channel send failed note=%s: %v", note.ID, err)
+			t.bridge.RequeueWake(note)
+		}
 	}
 }
 
-func (t *Tools) notifyClientSessions(note session.NoteView) {
-	params := map[string]any{"content": wakeContent(note), "meta": map[string]string{
-		"note_id": note.ID, "session_id": t.bridge.statusSession(),
-		"file_path": note.File, "side": note.Side,
-		"start_line": strconv.Itoa(note.Start), "end_line": strconv.Itoa(note.EndLine),
-		"author": note.Author, "epoch": strconv.Itoa(note.Epoch),
-		"reply_to": note.ReplyTo,
-	}}
-	t.mu.Lock()
-	ready := make([]string, 0, len(t.clients))
-	for id := range t.clients {
-		if !t.delivered[id][note.ID] {
-			ready = append(ready, id)
-		}
-	}
-	t.mu.Unlock()
-	for _, id := range ready {
-		if err := t.mcp.SendNotificationToSpecificClient(id, "notifications/claude/channel", params); err != nil {
-			t.bridge.Logf("channel send failed note=%s client=%s: %v", note.ID, id, err)
-			t.bridge.RequeueWake(note)
-			continue
-		}
-		t.mu.Lock()
-		if t.delivered[id] == nil {
-			t.delivered[id] = map[string]bool{}
-		}
-		t.delivered[id][note.ID] = true
-		t.mu.Unlock()
+func wakeFor(b *Bridge, note session.NoteView) mcp.Event {
+	return mcp.Event{
+		ID:      note.ID,
+		Content: wakeContent(note),
+		Meta: map[string]string{
+			"note_id": note.ID, "session_id": b.statusSession(),
+			"file_path": note.File, "side": note.Side,
+			"start_line": strconv.Itoa(note.Start), "end_line": strconv.Itoa(note.EndLine),
+			"author": note.Author, "epoch": strconv.Itoa(note.Epoch),
+			"reply_to": note.ReplyTo,
+		},
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/hangarbay/go.mcp/pkg/mcp"
 )
 
 const usage = `chunk mcp bridges one agent chat to the live chunk review session.
@@ -50,12 +52,7 @@ func parseFlags(args []string, stderr io.Writer) (Options, bool, error) {
 	logPath := flags.String("log", "", "override the bridge log file")
 	harness := flags.String("harness", "", "override the agent host name; by default the host identifies itself at MCP initialize")
 	help := flags.Bool("help", false, "show help")
-	// Hosts may pass their own channel opt-in through to the server args
-	// (e.g. `mcp add chunk --args mcp --channel true` in crushrc). Channel
-	// support is always on for this bridge, so these are accepted and
-	// ignored rather than crashing startup.
-	_ = flags.Bool("channel", false, "accepted for agent host compatibility; channel support is always on")
-	_ = flags.String("channel-reply", "", "accepted for agent host compatibility; ignored")
+	mcp.AcceptHostChannelFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return Options{}, false, err
 	}

@@ -649,7 +649,7 @@ func TestWakeContentCarriesReplyPath(t *testing.T) {
 
 func TestPollToolDescriptionNamesReplyPath(t *testing.T) {
 	tools := NewTools(newTestBridge(t))
-	cl, err := client.NewInProcessClient(tools.mcp)
+	cl, err := client.NewInProcessClient(tools.server.MCP())
 	if err != nil {
 		t.Fatal(err)
 	}
